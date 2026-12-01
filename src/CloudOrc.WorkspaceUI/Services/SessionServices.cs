@@ -115,6 +115,57 @@ public static class IconCache
         return img;
     }
 
+    private static readonly Dictionary<string, ImageSource?> LargeCache = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// A sharp 48 px icon for the app tiles (the shell's "large" icon is only 32 px and looks blurry
+    /// when scaled up). Folders use the shell's folder icon. Falls back to <see cref="For"/>.
+    /// </summary>
+    public static ImageSource? ForTile(string? path, bool folder = false)
+    {
+        var key = folder ? "<folder>" : path ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(key)) return null;
+        lock (LargeCache)
+        {
+            if (LargeCache.TryGetValue(key, out var hit)) return hit;
+        }
+
+        ImageSource? img = null;
+        try
+        {
+            var file = folder ? Path.Combine(Environment.SystemDirectory, "shell32.dll") : path!;
+            var index = folder ? 3 : 0; // shell32.dll #3 = folder
+            if (folder || File.Exists(file))
+            {
+                var icons = new IntPtr[1];
+                var ids = new uint[1];
+                if (PrivateExtractIcons(file, index, 48, 48, icons, ids, 1, 0) > 0 && icons[0] != IntPtr.Zero)
+                {
+                    var src = Imaging.CreateBitmapSourceFromHIcon(icons[0], Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());
+                    src.Freeze();
+                    img = src;
+                    DestroyIcon(icons[0]);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"tile icon for {key}: {ex.Message}");
+        }
+
+        img ??= For(path, folder);
+        lock (LargeCache)
+        {
+            LargeCache[key] = img;
+        }
+
+        return img;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint PrivateExtractIcons(string szFileName, int nIconIndex, int cxIcon, int cyIcon,
+        IntPtr[] phicon, uint[] piconid, uint nIcons, uint flags);
+
     private const uint SHGFI_ICON = 0x100, SHGFI_LARGEICON = 0x0, SHGFI_USEFILEATTRIBUTES = 0x10;
     private const uint FILE_ATTRIBUTE_DIRECTORY = 0x10, FILE_ATTRIBUTE_NORMAL = 0x80;
 

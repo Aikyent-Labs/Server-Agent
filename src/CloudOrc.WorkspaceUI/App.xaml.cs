@@ -41,6 +41,10 @@ public partial class App : Application
 
         var startedByWatch = e.Args.Any(a => a.Equals("--started-by=watch", StringComparison.OrdinalIgnoreCase));
         var force = e.Args.Any(a => a.Equals("--force", StringComparison.OrdinalIgnoreCase));
+#if DEBUG
+        // Developer preview of the RemoteApp launcher ("Your Apps") on a desktop session. Never in Release.
+        WorkspaceController.PreviewLauncher = e.Args.Any(a => a.Equals("--preview-launcher", StringComparison.OrdinalIgnoreCase));
+#endif
         var pipeName = e.Args.FirstOrDefault(a => a.StartsWith("--pipe=", StringComparison.OrdinalIgnoreCase))?.Split('=', 2)[1]
                        ?? WorkspaceProtocol.PipeName;
 

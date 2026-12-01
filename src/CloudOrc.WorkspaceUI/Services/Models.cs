@@ -242,6 +242,43 @@ public sealed class ActionResult
     [JsonPropertyName("message")] public string? Message { get; set; }
 }
 
+/// <summary>One file moved between the user's PC and their workspace (Transfer center, handoff §32).</summary>
+public sealed class TransferDto
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = string.Empty;
+    [JsonPropertyName("direction")] public string Direction { get; set; } = "UPLOAD";
+    [JsonPropertyName("fileName")] public string FileName { get; set; } = string.Empty;
+    [JsonPropertyName("serverPath")] public string? ServerPath { get; set; }
+    [JsonPropertyName("clientPath")] public string? ClientPath { get; set; }
+    [JsonPropertyName("sizeBytes")] public long SizeBytes { get; set; }
+    [JsonPropertyName("bytesDone")] public long BytesDone { get; set; }
+    [JsonPropertyName("status")] public string Status { get; set; } = string.Empty;
+    [JsonPropertyName("reasonCode")] public string? ReasonCode { get; set; }
+    [JsonPropertyName("message")] public string? Message { get; set; }
+    [JsonPropertyName("scanState")] public string? ScanState { get; set; }
+    [JsonPropertyName("scanRequired")] public bool ScanRequired { get; set; }
+    [JsonPropertyName("mfaRequired")] public bool MfaRequired { get; set; }
+    [JsonPropertyName("expiresAt")] public DateTimeOffset? ExpiresAt { get; set; }
+    [JsonPropertyName("createdAt")] public DateTimeOffset? CreatedAt { get; set; }
+}
+
+public sealed class TransferResponse
+{
+    [JsonPropertyName("transfer")] public TransferDto Transfer { get; set; } = new();
+}
+
+public sealed class TransferListResponse
+{
+    [JsonPropertyName("transfers")] public List<TransferDto> Transfers { get; set; } = [];
+}
+
+/// <summary>The user's own workspace folder (only files inside it can be sent to the PC).</summary>
+public sealed class FilesWorkspace
+{
+    [JsonPropertyName("workspaceRoot")] public string? WorkspaceRoot { get; set; }
+    [JsonPropertyName("virtualDrive")] public string? VirtualDrive { get; set; }
+}
+
 public sealed class FileSendResult
 {
     [JsonPropertyName("ok")] public bool Ok { get; set; }

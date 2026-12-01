@@ -99,6 +99,16 @@ public sealed class WorkspaceApi : IDisposable
     public Task<ActionResult> ApplyUserActionAsync(string userId, string action, string otp, CancellationToken ct) => SendAsync<ActionResult>(HttpMethod.Post, $"users/{Uri.EscapeDataString(userId)}/action", new { action, otp }, ct);
     public Task<ActionResult> SendResetLinkAsync(string userId, CancellationToken ct) => SendAsync<ActionResult>(HttpMethod.Post, $"users/{Uri.EscapeDataString(userId)}/password-reset-link", new { }, ct);
     public Task<ActionResult> SignOutUserAsync(string userId, CancellationToken ct) => SendAsync<ActionResult>(HttpMethod.Post, $"users/{Uri.EscapeDataString(userId)}/sign-out", new { confirm = true }, ct);
+    // Transfer center (§32): the backend decides and records, the panel copies.
+    public Task<TransferListResponse> TransfersAsync(CancellationToken ct) => SendAsync<TransferListResponse>(HttpMethod.Get, "transfers?limit=15", null, ct);
+    public Task<TransferResponse> RequestTransferAsync(string direction, string fileName, long sizeBytes, string serverPath, string clientPath, CancellationToken ct) =>
+        SendAsync<TransferResponse>(HttpMethod.Post, "transfers", new { direction, fileName, sizeBytes, serverPath, clientPath }, ct);
+    public Task<TransferResponse> UpdateTransferAsync(string id, string status, long bytesDone, string? scanState, string? reasonCode, CancellationToken ct) =>
+        SendAsync<TransferResponse>(HttpMethod.Patch, $"transfers/{Uri.EscapeDataString(id)}", new { status, bytesDone, scanState, reasonCode }, ct);
+    public Task<ActionResult> RequestTransferOtpAsync(string id, CancellationToken ct) => SendAsync<ActionResult>(HttpMethod.Post, $"transfers/{Uri.EscapeDataString(id)}/otp", new { }, ct);
+    public Task<TransferResponse> VerifyTransferOtpAsync(string id, string otp, CancellationToken ct) =>
+        SendAsync<TransferResponse>(HttpMethod.Post, $"transfers/{Uri.EscapeDataString(id)}/verify", new { otp }, ct);
+    public Task<FilesWorkspace> FilesWorkspaceAsync(CancellationToken ct) => SendAsync<FilesWorkspace>(HttpMethod.Get, "files/workspace", null, ct);
     public Task<FileSendResult> SendFileToPcAsync(string path, CancellationToken ct) => SendAsync<FileSendResult>(HttpMethod.Post, "files/send", new { path }, ct);
     public Task<AssistanceEnvelope> GetAssistanceAsync(CancellationToken ct) => GetAsync<AssistanceEnvelope>("assistance", ct);
     public Task<AssistanceEnvelope> DecideAssistanceAsync(string id, bool allow, IEnumerable<string> capabilities, int durationMinutes, CancellationToken ct) =>

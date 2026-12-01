@@ -218,14 +218,47 @@ public partial class ShellWindow
 
     // ------------------------------------------------------------------ send a file to my PC (§32)
 
+    /// <summary>Where the file picker opens: the user's workspace (its CloudDrive when there), via the mapped drive if any.</summary>
+    private static string StartFolder(FilesWorkspace? ws)
+    {
+        var roots = new List<string>();
+        if (!string.IsNullOrWhiteSpace(ws?.VirtualDrive)) roots.Add(ws!.VirtualDrive!.TrimEnd('\\', ':') + ":\\");
+        if (!string.IsNullOrWhiteSpace(ws?.WorkspaceRoot)) roots.Add(ws!.WorkspaceRoot!);
+        foreach (var root in roots)
+        {
+            try
+            {
+                var cloudDrive = System.IO.Path.Combine(root, "CloudDrive");
+                if (System.IO.Directory.Exists(cloudDrive)) return cloudDrive;
+                if (System.IO.Directory.Exists(root)) return root;
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or System.IO.IOException or ArgumentException)
+            {
+                // not reachable for this user: try the next one
+            }
+        }
+
+        return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+    }
+
     private async void OnSendFileClick(object sender, RoutedEventArgs e)
     {
+        // Only files inside the user's own workspace folder (CloudDrive) can be sent: open the picker there.
+        FilesWorkspace? ws = null;
+        try { ws = await _c.Api.FilesWorkspaceAsync(CancellationToken.None); }
+        catch (WorkspaceApiException ex) { Log.Write($"files workspace: {ex.Code}"); }
+        if (ws is not null && ws.WorkspaceRoot is null && ws.VirtualDrive is null)
+        {
+            ShowToast("No workspace folder is set up for you on this server, so there is nothing to send. Contact support.");
+            return;
+        }
+
         var dlg = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "Choose a file to send to your PC",
+            Title = "Choose a file from your workspace to send to your PC",
             CheckFileExists = true,
             Multiselect = false,
-            InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+            InitialDirectory = StartFolder(ws)
         };
         if (dlg.ShowDialog(this) != true) return;
 

@@ -22,6 +22,8 @@ public sealed class RunningAppVm : ObservableObject
     public string StateSummary => Windows.Count > 1 ? $"{Windows.Count} windows" : Windows.FirstOrDefault()?.State ?? string.Empty;
     /// <summary>Grey status dot when every window of the app is minimized, green otherwise.</summary>
     public bool AllMinimized => Windows.Count > 0 && Windows.All(w => w.IsMinimized);
+    /// <summary>The app the user is working in (its window has the focus) - highlighted in the panel.</summary>
+    public bool IsActive => Windows.Any(w => string.Equals(w.State, "Active", StringComparison.OrdinalIgnoreCase));
 
     private bool _expanded;
     public bool Expanded { get => _expanded; set => Set(ref _expanded, value); }
@@ -47,6 +49,8 @@ public sealed class PublishedAppVm
     public required PublishedApp App { get; init; }
     public ImageSource? Icon { get; init; }
     public bool Running { get; init; }
+    /// <summary>This app's window has the focus right now - the tile is highlighted.</summary>
+    public bool Active { get; init; }
     public string Name => App.Name;
     public string StateText => Running ? "Running" : "Open";
     public string StatusText => Running ? "Running" : "Ready";
@@ -139,7 +143,7 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
     public bool IsAdmin => Context?.User.IsCustomerAdmin == true;
     public string SupportOrganization => Context?.Brand.SupportOrganization ?? "CloudOrc Support";
     public string LaunchModeText => (Context?.LaunchMode ?? WorkspaceLaunchModes.MinimalPanel).Replace('_', ' ');
-    public IReadOnlyList<string> RailItems => Context?.RailItems is { Count: > 0 } r ? r : ["apps", "backup", "files", "print", "ai", "support", "alerts", "more"];
+    public IReadOnlyList<string> RailItems => Context?.RailItems is { Count: > 0 } r ? r : ["apps", "backup", "files", "ai", "support", "alerts"];
 
     public string SupportContact
     {
@@ -251,7 +255,10 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
         : "Tip: Alt+Tab opens the CloudOrc app switcher. In a windowed RDP client Alt+Tab stays on your own PC.";
     public bool CanHideForSession => !IsSeamless;
 
-    private void UpdateSeamless() => IsSeamless = SessionActions.IsSeamlessSession() || TsplusPanelHider.Instance.HasPanelWindow();
+    /// <summary>Developer preview (Debug builds, --preview-launcher): show "Your Apps" in a desktop session.</summary>
+    public static bool PreviewLauncher { get; set; }
+
+    private void UpdateSeamless() => IsSeamless = PreviewLauncher || SessionActions.IsSeamlessSession() || TsplusPanelHider.Instance.HasPanelWindow();
 
     /// <summary>
     /// Hide the TSPlus floating panel when the admin asked for it, or automatically in a seamless session —
@@ -264,7 +271,7 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
         var ctx = Context;
         // Decide only once the app list is known: deciding before it would show the TSPlus panel for a moment.
         if (ctx is null || !_appsKnown) return;
-        var hide = ctx.WorkspaceEnabled && (ctx.HideTsplusPanel || (IsSeamless && HasPublishedApps)) && !_fallbackKeepTsplus;
+        var hide = ctx.WorkspaceEnabled && (ctx.HideTsplusPanel || (IsSeamless && HasPublishedApps)) && !_fallbackKeepTsplus && !PreviewLauncher;
         var decision = $"launcherMode={IsSeamless} apps={PublishedApps.Count} hideTsplus={hide}" + (_fallbackKeepTsplus ? " (fallback switch: TSPlus panel kept)" : string.Empty);
         if (decision != _lastHidingDecision)
         {
@@ -525,10 +532,11 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
     private void RebuildPublished()
     {
         var running = new HashSet<string>(RunningApps.Where(r => r.PublishedAppId is not null).Select(r => r.PublishedAppId!), StringComparer.Ordinal);
+        var active = RunningApps.FirstOrDefault(r => r.IsActive)?.PublishedAppId;
         PublishedApps.Clear();
         foreach (var a in _apps)
         {
-            PublishedApps.Add(new PublishedAppVm { App = a, Icon = IconCache.For(a.ExePath, a.IsFolder), Running = running.Contains(a.Id) });
+            PublishedApps.Add(new PublishedAppVm { App = a, Icon = IconCache.ForTile(a.ExePath, a.IsFolder), Running = running.Contains(a.Id), Active = a.Id == active });
         }
 
         Raise(nameof(HasPublishedApps));

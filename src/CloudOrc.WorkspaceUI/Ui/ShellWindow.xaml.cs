@@ -23,11 +23,9 @@ public partial class ShellWindow : Window
         ["backup"] = ("", "Backup"),
         ["files"] = ("", "Files"),
         ["clipboard"] = ("", "Clipboard"),
-        ["print"] = ("", "Print"),
         ["ai"] = ("", "AI"),
         ["support"] = ("", "Support"),
         ["alerts"] = ("", "Alerts"),
-        ["more"] = ("", "More"),
     };
 
     private readonly WorkspaceController _c;
@@ -86,6 +84,7 @@ public partial class ShellWindow : Window
         _c.PropertyChanged += OnControllerChanged;
         _c.Toast += ShowToast;
         BackupPane.Attach(_c.Api, ShowToast);
+        InitTransfers();
         _c.CriticalAlert += alert =>
         {
             // Material notification: reveal the panel WITHOUT taking focus from the user's app.
@@ -272,14 +271,14 @@ public partial class ShellWindow : Window
     private void Reposition()
     {
         _placedFor = CurrentWorkArea();
-        var rect = PanelLayout.Compute(_placedFor, _mode, _leftSide, _railButtons.Count);
+        var rect = PanelLayout.Compute(_placedFor, _mode, _leftSide, RailCount);
         Left = rect.Left;
         Top = rect.Top;
         Width = rect.Width;
         Height = rect.Height;
         // The rail keeps its own (icon) height when the panel opens - it must not stretch to the panel's
         // height. Centred, so it stays exactly where it was in rail mode.
-        Rail.Height = _mode == PanelMode.Handle ? double.NaN : Math.Min(PanelLayout.RailHeight(_railButtons.Count), rect.Height);
+        Rail.Height = _mode == PanelMode.Handle ? double.NaN : Math.Min(PanelLayout.RailHeight(RailCount), rect.Height);
         Rail.VerticalAlignment = VerticalAlignment.Center;
     }
 
@@ -343,6 +342,7 @@ public partial class ShellWindow : Window
         _railButtons.Clear();
         foreach (var item in _c.RailItems)
         {
+            if (item == "more") continue; // removed from the panel; older backends still list it
             if (!RailDefs.TryGetValue(item, out var def)) continue;
             var glyph = new TextBlock { Text = def.Glyph, Style = (Style)FindResource("Icon"), FontSize = 17 };
             glyph.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
@@ -372,8 +372,35 @@ public partial class ShellWindow : Window
             RailItemsHost.Children.Add(button);
         }
 
-        if (!_railButtons.ContainsKey(_tab)) _tab = _railButtons.Keys.FirstOrDefault() ?? "more";
+        // Last item: Log out (an action, not a tab).
+        RailItemsHost.Children.Add(BuildLogoutButton());
+
+        if (!_railButtons.ContainsKey(_tab)) _tab = _railButtons.Keys.FirstOrDefault() ?? "apps";
+        UpdateRailSelection(); // new buttons: mark the open tab again
         Reposition();
+    }
+
+    /// <summary>Rail entries counted for the rail height: the tabs plus the Log out button.</summary>
+    private int RailCount => _railButtons.Count + 1;
+
+    private Button BuildLogoutButton()
+    {
+        var glyph = new TextBlock { Text = "\uE7E8", Style = (Style)FindResource("Icon"), FontSize = 17 }; // power
+        glyph.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
+        var label = new TextBlock { Text = "Log out", FontSize = 9.5, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.NoWrap };
+        label.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
+        var stack = new StackPanel();
+        stack.Children.Add(glyph);
+        stack.Children.Add(label);
+        var button = new Button { Style = (Style)FindResource("RailButton"), Content = stack, ToolTip = "Log out of the remote session", Tag = "logout" };
+        System.Windows.Automation.AutomationProperties.SetName(button, "Log out");
+        button.Click += (_, _) =>
+        {
+            // The confirmation lives in the panel: open it first when only the rail is showing.
+            if (_mode != PanelMode.Expanded) Open(_tab);
+            OnSignOutClick(button, new RoutedEventArgs());
+        };
+        return button;
     }
 
     private void UpdateRailSelection()
@@ -408,6 +435,7 @@ public partial class ShellWindow : Window
             // signed-in user's own details; other users are managed in the CloudOrc portal.
         }
         if (tab == "support") _ = LoadTicketCategoriesAsync();
+        if (tab == "files") _ = LoadTransfersAsync();
         UpdateRailSelection();
     }
 
@@ -481,20 +509,7 @@ public partial class ShellWindow : Window
             return;
         }
 
-        var filesOk = caps.Files.State == "ALLOWED";
-        FilesTitle.Text = filesOk ? "File transfer is allowed" : "File transfer is off";
-        FilesDetail.Text = filesOk
-            ? (caps.Files.DriveRedirection
-                ? "Your own PC's drives appear under 'This PC' in this session. Copy files between them as usual."
-                : "Copy and paste files between your PC and this workspace.")
-            : caps.Files.Reason ?? "File transfer is turned off by your administrator.";
-        FilesExtensions.Text = filesOk && caps.Files.FileCopyMode == "WHITELIST" && caps.Files.AllowedExtensions.Count > 0
-            ? "Allowed file types: " + string.Join(", ", caps.Files.AllowedExtensions.Select(x => "." + x.TrimStart('.')))
-            : string.Empty;
-        Tone(FilesCard, filesOk ? "ok" : "bad");
-        // "Send a file to my PC" only when the administrator allows file transfer (server re-checks anyway).
-        SendFileButton.IsEnabled = filesOk;
-        SendFileButton.ToolTip = filesOk ? null : "File transfer is turned off by your administrator.";
+        UpdateFilesCard();
 
         (ClipTitle.Text, ClipDetail.Text) = caps.Clipboard.State switch
         {
@@ -510,6 +525,29 @@ public partial class ShellWindow : Window
             ? "Print from your app as usual. Your local printers appear with '(redirected)' in their name."
             : caps.Print.Reason ?? "Printing is turned off for this workspace.";
         Tone(PrintCard, printOk ? "ok" : "bad");
+    }
+
+    /// <summary>
+    /// Files card: the administrator's policy AND what this connection really has. "Allowed" alone is not
+    /// enough to move files - the user's Remote Desktop must also share their PC's drives (\\tsclient).
+    /// </summary>
+    private void UpdateFilesCard()
+    {
+        var caps = _c.Caps;
+        if (caps is null) return;
+        var filesOk = caps.Files.State == "ALLOWED";
+        FilesExtensions.Text = filesOk && caps.Files.FileCopyMode == "WHITELIST" && caps.Files.AllowedExtensions.Count > 0
+            ? "Allowed file types: " + string.Join(", ", caps.Files.AllowedExtensions.Select(x => "." + x.TrimStart('.')))
+            : string.Empty;
+        FilesTitle.Text = filesOk ? "File transfer is allowed" : "File transfer is off";
+        FilesDetail.Text = filesOk
+            ? "Upload files from your PC to your workspace, or save files from your workspace to your PC."
+            : caps.Files.Reason ?? "File transfer is turned off by your administrator.";
+        Tone(FilesCard, filesOk ? "ok" : "bad");
+        UploadButton.IsEnabled = SaveToPcButton.IsEnabled = SendFileButton.IsEnabled = filesOk;
+        var why = filesOk ? null : "File transfer is turned off by your administrator.";
+        UploadButton.ToolTip = why ?? "Copy a file from your PC into your workspace (CloudDrive)";
+        SaveToPcButton.ToolTip = why ?? "Copy a file from your workspace to your PC";
     }
 
     private void Tone(Border card, string tone)
@@ -656,6 +694,14 @@ public partial class ShellWindow : Window
         }
 
         _c.FocusWindow(vm.FirstHandle);
+    }
+
+    /// <summary>Click anywhere on a Running Now card: one window -> bring it to the front; several -> show / hide them.</summary>
+    private void OnRunningCardClick(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not RunningAppVm vm) return;
+        if (vm.HasMany) vm.Expanded = !vm.Expanded;
+        else _c.FocusWindow(vm.FirstHandle);
     }
 
     private void OnExpandGroupClick(object sender, RoutedEventArgs e)
@@ -915,9 +961,9 @@ public partial class ShellWindow : Window
     {
         var open = _c.RunningApps.Sum(r => r.Count);
         var warning = open > 0
-            ? $"{open} app window(s) are open. Signing out closes them — save your work first (for example in Tally)."
+            ? $"{open} app window(s) are open. Logging out closes them — save your work first (for example in Tally)."
             : "This closes your session on the server.";
-        Confirm("Sign out of the remote session?", warning, "Sign out", () =>
+        Confirm("Log out of the remote session?", warning, "Log out", () =>
         {
             _c.MarkUserExit();
             if (!SessionActions.SignOut()) ShowToast("Could not sign out. Use Start → Sign out.");

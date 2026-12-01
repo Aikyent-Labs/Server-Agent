@@ -105,12 +105,24 @@
                     <Setter Property="Padding" Value="12,10"/>
                     <Setter Property="Margin" Value="0,0,0,8"/>
                     <Style.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="BorderBrush" Value="#93C5FD"/>
+                      </Trigger>
+                      <!-- the app in focus -->
+                      <DataTrigger Binding="{Binding IsActive}" Value="True">
+                        <Setter Property="Background" Value="{DynamicResource AccentSoft}"/>
+                        <Setter Property="BorderBrush" Value="#60A5FA"/>
+                      </DataTrigger>
                       <DataTrigger Binding="{Binding Expanded}" Value="True">
                         <Setter Property="Background" Value="{DynamicResource AccentSoft}"/>
                         <Setter Property="BorderBrush" Value="#BFDBFE"/>
                       </DataTrigger>
                     </Style.Triggers>
                   </Style>
+                  <!-- A whole card / row is one big click target (the small buttons inside still work on their own). -->
+                  <ControlTemplate x:Key="PlainClick" TargetType="Button">
+                    <ContentPresenter/>
+                  </ControlTemplate>
                   <Style x:Key="StatusDot" TargetType="Ellipse">
                     <Setter Property="Width" Value="7"/>
                     <Setter Property="Height" Value="7"/>
@@ -132,41 +144,77 @@
                 <StackPanel Visibility="{Binding ShowLauncher, Converter={StaticResource BoolToVis}}">
                   <DockPanel Margin="0,12,0,8">
                     <Border DockPanel.Dock="Right" Style="{StaticResource CountPill}">
-                      <TextBlock FontSize="12" Text="{Binding PublishedApps.Count, StringFormat={}{0} total}"/>
+                      <TextBlock FontSize="12" Text="{Binding PublishedApps.Count, StringFormat={}{0} apps}"/>
                     </Border>
                     <TextBlock Text="Your Apps" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
                   </DockPanel>
                   <TextBlock Style="{StaticResource Small}" Margin="0,0,0,8" Text="No applications are assigned to you yet. Use Support if you need one."
                              Visibility="{Binding HasPublishedApps, Converter={StaticResource InverseBoolToVis}}"/>
-                  <ItemsControl ItemsSource="{Binding PublishedApps}">
+                  <!-- Icon tiles, three per row (design 1 Dec 2026): click a tile to open the app / folder. -->
+                  <ItemsControl ItemsSource="{Binding PublishedApps}" Margin="-4,0,-4,4">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <UniformGrid Columns="3"/>
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                       <DataTemplate>
-                        <Border Style="{StaticResource AppCard}">
-                          <DockPanel>
-                            <Button DockPanel.Dock="Right" Style="{StaticResource SecondaryButton}" Padding="14,4" VerticalAlignment="Center"
-                                    Click="OnLaunchClick" Tag="{Binding}" AutomationProperties.Name="{Binding Name, StringFormat=Open {0}}">
-                              <TextBlock Text="{Binding StateText}" FontSize="12.5"/>
-                            </Button>
-                            <Image Source="{Binding Icon}" Width="28" Height="28" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                            <StackPanel VerticalAlignment="Center">
-                              <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-                              <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                <Ellipse>
-                                  <Ellipse.Style>
-                                    <Style TargetType="Ellipse" BasedOn="{StaticResource StatusDot}">
-                                      <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Running}" Value="False">
-                                          <Setter Property="Fill" Value="{DynamicResource Muted}"/>
-                                        </DataTrigger>
-                                      </Style.Triggers>
-                                    </Style>
-                                  </Ellipse.Style>
-                                </Ellipse>
-                                <TextBlock Style="{StaticResource Small}" Text="{Binding StatusText}"/>
-                              </StackPanel>
+                        <Button Click="OnLaunchClick" Tag="{Binding}" Margin="4" Cursor="Hand" ToolTip="{Binding Name}"
+                                AutomationProperties.Name="{Binding Name, StringFormat=Open {0}}">
+                          <Button.Template>
+                            <ControlTemplate TargetType="Button">
+                              <Border x:Name="Tile" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                                      CornerRadius="12" Padding="6,10,6,8">
+                                <ContentPresenter/>
+                              </Border>
+                              <ControlTemplate.Triggers>
+                                <!-- the app in focus (its window is in front) stands out: light blue card, blue outline -->
+                                <DataTrigger Binding="{Binding Active}" Value="True">
+                                  <Setter TargetName="Tile" Property="Background" Value="{DynamicResource AccentSoft}"/>
+                                  <Setter TargetName="Tile" Property="BorderBrush" Value="#93C5FD"/>
+                                </DataTrigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                  <Setter TargetName="Tile" Property="Background" Value="{DynamicResource AccentSoft}"/>
+                                  <Setter TargetName="Tile" Property="BorderBrush" Value="#BFDBFE"/>
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                  <Setter TargetName="Tile" Property="Background" Value="#DBEAFE"/>
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                  <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                                </Trigger>
+                              </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                          </Button.Template>
+                          <StackPanel HorizontalAlignment="Center">
+                            <Grid Width="38" Height="38" HorizontalAlignment="Center">
+                              <Image Source="{Binding Icon}" Width="38" Height="38" RenderOptions.BitmapScalingMode="HighQuality"/>
+                              <!-- small "shortcut" mark, bottom-left -->
+                              <Border Width="14" Height="14" CornerRadius="3" Background="White" BorderBrush="{DynamicResource Border}" BorderThickness="1"
+                                      HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-3,0,0,-3">
+                                <TextBlock Style="{StaticResource Icon}" Text="&#xE8A7;" FontSize="8" Foreground="{DynamicResource Accent}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                              </Border>
+                            </Grid>
+                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" Margin="0,6,0,0" HorizontalAlignment="Center"
+                                       TextAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" MaxWidth="96"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,3,0,0">
+                              <Ellipse>
+                                <Ellipse.Style>
+                                  <Style TargetType="Ellipse" BasedOn="{StaticResource StatusDot}">
+                                    <Setter Property="Fill" Value="#5B8A72"/>
+                                    <Style.Triggers>
+                                      <DataTrigger Binding="{Binding Running}" Value="True">
+                                        <Setter Property="Fill" Value="{DynamicResource Ok}"/>
+                                      </DataTrigger>
+                                    </Style.Triggers>
+                                  </Style>
+                                </Ellipse.Style>
+                              </Ellipse>
+                              <TextBlock Style="{StaticResource Small}" Text="{Binding StatusText}"/>
                             </StackPanel>
-                          </DockPanel>
-                        </Border>
+                          </StackPanel>
+                        </Button>
                       </DataTemplate>
                     </ItemsControl.ItemTemplate>
                   </ItemsControl>
@@ -184,6 +232,9 @@
                 <ItemsControl ItemsSource="{Binding RunningApps}">
                   <ItemsControl.ItemTemplate>
                     <DataTemplate>
+                      <!-- click anywhere on the card: one window -> bring it to the front; several -> show / hide the list -->
+                      <Button Template="{StaticResource PlainClick}" Cursor="Hand" Click="OnRunningCardClick" Tag="{Binding}"
+                              AutomationProperties.Name="{Binding Name, StringFormat=Open {0}}">
                       <Border Style="{StaticResource AppCard}">
                         <StackPanel>
                           <DockPanel>
@@ -239,18 +290,23 @@
                                         Visibility="{Binding Expanded, Converter={StaticResource BoolToVis}}">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate>
-                                <DockPanel Margin="10,3,0,3">
+                                <!-- click anywhere on the row: open that window -->
+                                <Button Template="{StaticResource PlainClick}" Cursor="Hand" Click="OnFocusWindowClick" Tag="{Binding}"
+                                        AutomationProperties.Name="{Binding Title, StringFormat=Open window {0}}">
+                                <DockPanel Margin="10,3,0,3" Background="Transparent">
                                   <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8A7;" ToolTip="Open (focus / restore)"
                                           Click="OnFocusWindowClick" Tag="{Binding}" AutomationProperties.Name="Focus"/>
                                   <Image Source="{Binding Icon}" Width="18" Height="18" Margin="0,0,10,0" VerticalAlignment="Center"/>
                                   <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"
                                              TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding State}"/>
                                 </DockPanel>
+                                </Button>
                               </DataTemplate>
                             </ItemsControl.ItemTemplate>
                           </ItemsControl>
                         </StackPanel>
                       </Border>
+                      </Button>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
@@ -300,11 +356,60 @@
                   </StackPanel>
                 </Border>
                 <TextBlock Style="{StaticResource Small}" x:Name="FilesExtensions"/>
-                <TextBlock Style="{StaticResource Section}" Text="SEND A FILE TO MY PC"/>
-                <TextBlock Style="{StaticResource Small}" TextWrapping="Wrap"
-                           Text="Pick a file on this server. A one-time download link (valid 15 minutes) is emailed to you — open it on your own PC."/>
-                <Button x:Name="SendFileButton" Style="{StaticResource PrimaryButton}" HorizontalAlignment="Left" Margin="0,8,0,0"
-                        Content="Choose file and send" Click="OnSendFileClick"/>
+
+                <!-- Transfer center (handoff §32): PC <-> workspace with progress, cancel, retry (resume), scan. -->
+                <TextBlock Style="{StaticResource Section}" Text="MOVE FILES"/>
+                <UniformGrid Rows="1" Margin="-4,0,-4,0">
+                  <Button x:Name="UploadButton" Margin="4,0" Style="{StaticResource PrimaryButton}" Padding="8,8" Click="OnUploadClick"
+                          ToolTip="Copy a file from your PC into your workspace (CloudDrive)" AutomationProperties.Name="Upload from my PC">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Style="{StaticResource Icon}" Text="&#xE898;" FontSize="13" Foreground="White" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                      <TextBlock Text="Upload from my PC" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                  <Button x:Name="SaveToPcButton" Margin="4,0" Style="{StaticResource SecondaryButton}" Padding="8,8" Click="OnSaveToPcClick"
+                          ToolTip="Copy a file from your workspace to your PC" AutomationProperties.Name="Save to my PC">
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Style="{StaticResource Icon}" Text="&#xE896;" FontSize="13" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                      <TextBlock Text="Save to my PC" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                </UniformGrid>
+                <TextBlock Style="{StaticResource Section}" Text="TRANSFERS"/>
+                <TextBlock x:Name="NoTransfersText" Style="{StaticResource Small}" Text="No transfers yet."/>
+                <ItemsControl x:Name="TransfersList">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,0,8">
+                        <StackPanel>
+                          <DockPanel>
+                            <TextBlock DockPanel.Dock="Left" Style="{StaticResource Icon}" Text="{Binding Glyph}" FontSize="15" Margin="0,1,10,0"
+                                       Foreground="{Binding Tone, Converter={StaticResource ToneToBrush}}" VerticalAlignment="Top"/>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="8,0,0,0">
+                              <Button Style="{StaticResource SecondaryButton}" Padding="10,2" FontSize="11.5" Content="Cancel" Click="OnTransferCancelClick" Tag="{Binding}"
+                                      Visibility="{Binding CanCancel, Converter={StaticResource BoolToVis}}" AutomationProperties.Name="{Binding FileName, StringFormat=Cancel {0}}"/>
+                              <Button Style="{StaticResource SecondaryButton}" Padding="10,2" FontSize="11.5" Content="Retry" Click="OnTransferRetryClick" Tag="{Binding}"
+                                      Visibility="{Binding CanRetry, Converter={StaticResource BoolToVis}}" AutomationProperties.Name="{Binding FileName, StringFormat=Retry {0}}"/>
+                            </StackPanel>
+                            <StackPanel>
+                              <TextBlock Text="{Binding FileName}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                              <TextBlock Style="{StaticResource Small}">
+                                <Run Text="{Binding DirectionText, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding SizeText, Mode=OneWay}"/>
+                              </TextBlock>
+                            </StackPanel>
+                          </DockPanel>
+                          <ProgressBar Height="5" Margin="0,8,0,0" Minimum="0" Maximum="100" Value="{Binding Percent, Mode=OneWay}"
+                                       Foreground="{DynamicResource Accent}" Background="{DynamicResource Border}" BorderThickness="0"
+                                       Visibility="{Binding Running, Converter={StaticResource BoolToVis}}"/>
+                          <TextBlock Margin="0,6,0,0" FontSize="12" TextWrapping="Wrap" Text="{Binding StatusText}"
+                                     Foreground="{Binding Tone, Converter={StaticResource ToneToBrush}}"/>
+                        </StackPanel>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <Button x:Name="SendFileButton" Visibility="Collapsed" Click="OnSendFileClick"/>
                 <Border x:Name="SendFileDone" Style="{StaticResource Card}" Background="{DynamicResource OkSoft}" Margin="0,10,0,0" Visibility="Collapsed">
                   <TextBlock x:Name="SendFileDoneText" Style="{StaticResource Body}" Foreground="{DynamicResource Ok}"/>
                 </Border>
