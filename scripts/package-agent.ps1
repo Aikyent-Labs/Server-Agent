@@ -287,30 +287,65 @@ Copy-Item -Path (Join-Path $ScriptRoot "ensure-dotnet-runtime.ps1") -Destination
 Write-Host "  ensure-dotnet-runtime.ps1 added to the package root: OK"
 
 # ----------------------------------------------------------------------------
-# 5. ZIP + SHA256
+# 5. ZIPs + SHA256
+#    The agents package is small and changes every release. The third-party backup engines
+#    (kopia / rclone, ~2/3 of the bytes) change rarely, so they ship as a SEPARATE asset
+#    (CloudOrcEngines-win-x64.zip): install-agent.ps1 downloads them only when the pinned engine
+#    versions differ from what the server already has (engines-required.json in the agents
+#    package). The Inno Setup installer still bundles the Engines folder as before.
 # ----------------------------------------------------------------------------
-Step "Creating release ZIP"
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+
+function New-PackageZip {
+    param([string]$ZipPath, [string]$BaseDir, [string]$Folder, [string]$ExcludePrefix = "")
+    if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
+    # Directory.GetFiles returns paths that start with exactly the folder given (no 8.3 / long-name mix-ups).
+    $base = $BaseDir.TrimEnd('\') + '\'
+    $zip = [System.IO.Compression.ZipFile]::Open($ZipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($path in [System.IO.Directory]::GetFiles((Join-Path $base $Folder), '*', [System.IO.SearchOption]::AllDirectories)) {
+            if (-not $path.StartsWith($base, [StringComparison]::OrdinalIgnoreCase)) { Fail "Unexpected path '$path' outside '$base'." }
+            $rel = $path.Substring($base.Length).Replace('\', '/')
+            if ($ExcludePrefix -and $rel.StartsWith($ExcludePrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $path, $rel, [System.IO.Compression.CompressionLevel]::Optimal)
+        }
+    } finally {
+        $zip.Dispose()
+    }
+    if (-not (Test-Path $ZipPath) -or (Get-Item $ZipPath).Length -le 0) { Fail "ZIP was not created at '$ZipPath'." }
+    Write-Host "  Created: $ZipPath ($([math]::Round((Get-Item $ZipPath).Length / 1MB, 1)) MB)"
+}
+
+function New-Checksum {
+    param([string]$ZipPath)
+    $name = Split-Path $ZipPath -Leaf
+    $hash = (Get-FileHash -Algorithm SHA256 -Path $ZipPath).Hash.ToLowerInvariant()
+    $checksumPath = [IO.Path]::ChangeExtension($ZipPath, ".sha256")
+    # Standard two-space sha256sum format - verifiable with either this repo's
+    # install-agent.ps1 or a plain `certutil`/`sha256sum` check.
+    "$hash  $name" | Set-Content -Path $checksumPath -NoNewline -Encoding ascii
+    if ([string]::IsNullOrWhiteSpace((Get-Content -Raw -Path $checksumPath))) { Fail "Checksum file at '$checksumPath' is empty." }
+    Write-Host "  Created: $checksumPath"
+    Write-Host "  SHA256:  $hash"
+}
+
+$hasEngines = Test-Path (Join-Path $enginesOut "engines.manifest.json")
+if ($hasEngines) {
+    # Tells install-agent.ps1 which engine set this release needs (compared with the installed one).
+    Copy-Item -Path (Join-Path $enginesOut "engines.manifest.json") -Destination (Join-Path $packageRoot "engines-required.json") -Force
+}
+
+Step "Creating release ZIP (agents, without the backup engines)"
 $zipPath = Join-Path $OutputRoot "$packageName.zip"
-if (Test-Path $zipPath) { Remove-Item -Force $zipPath }
-Compress-Archive -Path $packageRoot -DestinationPath $zipPath -CompressionLevel Optimal
+New-PackageZip -ZipPath $zipPath -BaseDir $OutputRoot -Folder $packageName -ExcludePrefix "$packageName/Engines/"
+New-Checksum -ZipPath $zipPath
 
-if (-not (Test-Path $zipPath)) { Fail "ZIP was not created at '$zipPath'." }
-$zipSize = (Get-Item $zipPath).Length
-if ($zipSize -le 0) { Fail "ZIP at '$zipPath' is empty (0 bytes)." }
-Write-Host "  Created: $zipPath ($([math]::Round($zipSize / 1MB, 1)) MB)"
-
-Step "Generating SHA256 checksum"
-$hash = (Get-FileHash -Algorithm SHA256 -Path $zipPath).Hash.ToLowerInvariant()
-$checksumPath = Join-Path $OutputRoot "$packageName.sha256"
-# Standard two-space sha256sum format - verifiable with either this repo's
-# install-agent.ps1 or a plain `certutil`/`sha256sum` check.
-"$hash  $packageName.zip" | Set-Content -Path $checksumPath -NoNewline -Encoding ascii
-
-if (-not (Test-Path $checksumPath)) { Fail "Checksum file was not created at '$checksumPath'." }
-$checksumContent = Get-Content -Raw -Path $checksumPath
-if ([string]::IsNullOrWhiteSpace($checksumContent)) { Fail "Checksum file at '$checksumPath' is empty." }
-Write-Host "  Created: $checksumPath"
-Write-Host "  SHA256:  $hash"
+if ($hasEngines) {
+    Step "Creating backup engines ZIP (downloaded by install-agent.ps1 only when the engines change)"
+    $enginesZip = Join-Path $OutputRoot "CloudOrcEngines-win-x64.zip"
+    New-PackageZip -ZipPath $enginesZip -BaseDir $packageRoot -Folder "Engines"
+    New-Checksum -ZipPath $enginesZip
+}
 
 Write-Host "`n======================================================================" -ForegroundColor Green
 Write-Host " Packaging succeeded." -ForegroundColor Green

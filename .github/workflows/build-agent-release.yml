@@ -90,6 +90,8 @@ jobs:
           path: |
             dist/CloudOrcAgents-win-x64.zip
             dist/CloudOrcAgents-win-x64.sha256
+            dist/CloudOrcEngines-win-x64.zip
+            dist/CloudOrcEngines-win-x64.sha256
           retention-days: 14
 
   release:
@@ -123,6 +125,8 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           $assets = @("dist/CloudOrcAgents-win-x64.zip", "dist/CloudOrcAgents-win-x64.sha256")
+          # Backup engines ship as their own asset (downloaded by install-agent.ps1 only when they change).
+          foreach ($f in @("dist/CloudOrcEngines-win-x64.zip", "dist/CloudOrcEngines-win-x64.sha256")) { if (Test-Path $f) { $assets += $f } }
 
           gh release view $tag --repo "${{ github.repository }}" 2>$null
           $alreadyExists = ($LASTEXITCODE -eq 0)

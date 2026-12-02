@@ -106,12 +106,17 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+# Windows PowerShell 5.1 redraws the progress bar for every downloaded / extracted block, which makes
+# a 68 MB download take ~3 minutes instead of ~2 seconds (measured). No progress bars = fast install.
+$ProgressPreference = "SilentlyContinue"
 # PowerShell variable names are case-insensitive: $checksumPath (the download target, below) would
 # overwrite the -ChecksumPath parameter, so the local-package parameters are copied first.
 $localPackageSource = $PackagePath
 $localChecksumSource = $ChecksumPath
 $PackageAssetName = "CloudOrcAgents-win-x64.zip"
 $ChecksumAssetName = "CloudOrcAgents-win-x64.sha256"
+$EnginesAssetName = "CloudOrcEngines-win-x64.zip"
+$EnginesChecksumAssetName = "CloudOrcEngines-win-x64.sha256"
 $ControlAgentServiceName = "CloudOrcControlAgent"
 $WatchdogServiceName = "CloudOrcWatchdogAgent"
 
@@ -273,7 +278,9 @@ Write-Host "  SHA256 verified: $actualHash"
 # ----------------------------------------------------------------------------
 Step "Extracting package"
 $extractDir = Join-Path $workDir "extracted"
-Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+# .NET's ZipFile is ~7x faster than Expand-Archive on Windows PowerShell 5.1 (measured 3 s vs 20 s).
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::ExtractToDirectory($zipPath, $extractDir)
 
 $extractedControlAgent = Join-Path $extractDir "CloudOrcAgents-win-x64\ControlAgent"
 $extractedWatchdogAgent = Join-Path $extractDir "CloudOrcAgents-win-x64\WatchdogAgent"
@@ -303,6 +310,54 @@ if (Test-Path $ensureRuntime) {
 } else {
     # Older (self-contained) package: it carries its own runtime.
     Write-Host "  Package carries its own runtime - nothing to install."
+}
+
+# ----------------------------------------------------------------------------
+# 5c. Backup engines (kopia / rclone) - a separate, rarely changing download. Fetched only when the
+#     engine set this release needs (engines-required.json) differs from the installed one, so a
+#     normal upgrade does not re-download ~48 MB. Done BEFORE anything installed is touched; a failed
+#     engines download only keeps the engines already installed (the agent itself still upgrades).
+# ----------------------------------------------------------------------------
+$enginesDeploySource = $null
+$packagedEngines = Join-Path $extractDir "CloudOrcAgents-win-x64\Engines"
+$requiredEngines = Join-Path $extractDir "CloudOrcAgents-win-x64\engines-required.json"
+$installedEngines = Join-Path $InstallRoot "Engines\engines.manifest.json"
+if (Test-Path $packagedEngines) {
+    $enginesDeploySource = $packagedEngines # older package: engines inside the agents ZIP
+} elseif (Test-Path $requiredEngines) {
+    Step "Checking backup engines"
+    $needHash = (Get-FileHash -Algorithm SHA256 -Path $requiredEngines).Hash
+    $haveHash = if (Test-Path $installedEngines) { (Get-FileHash -Algorithm SHA256 -Path $installedEngines).Hash } else { "" }
+    if ($needHash -eq $haveHash) {
+        Write-Host "  Backup engines are up to date - nothing to download."
+    } else {
+        try {
+            $enginesZip = Join-Path $workDir $EnginesAssetName
+            $enginesSha = Join-Path $workDir $EnginesChecksumAssetName
+            if ($localPackageSource) {
+                $dir = Split-Path -Parent $localPackageSource
+                Copy-Item -LiteralPath (Join-Path $dir $EnginesAssetName) -Destination $enginesZip -Force
+                Copy-Item -LiteralPath (Join-Path $dir $EnginesChecksumAssetName) -Destination $enginesSha -Force
+            } elseif ($usingGitHubApi) {
+                Get-GitHubReleaseAsset -Owner $RepositoryOwner -Repo $RepositoryName -Tag $Version -AssetName $EnginesAssetName -Token $GitHubToken -OutFile $enginesZip
+                Get-GitHubReleaseAsset -Owner $RepositoryOwner -Repo $RepositoryName -Tag $Version -AssetName $EnginesChecksumAssetName -Token $GitHubToken -OutFile $enginesSha
+            } else {
+                # Same release folder as the agents package.
+                $base = $ReleaseUrl.Substring(0, $ReleaseUrl.LastIndexOf('/') + 1)
+                Invoke-WebRequest -Uri ($base + $EnginesAssetName) -OutFile $enginesZip -UseBasicParsing
+                Invoke-WebRequest -Uri ($base + $EnginesChecksumAssetName) -OutFile $enginesSha -UseBasicParsing
+            }
+            $want = ((Get-Content -Raw -Path $enginesSha).Trim() -split '\s+')[0].ToLowerInvariant()
+            $got = (Get-FileHash -Algorithm SHA256 -Path $enginesZip).Hash.ToLowerInvariant()
+            if ($want -ne $got) { throw "SHA256 mismatch for $EnginesAssetName (expected $want, got $got)" }
+            $enginesExtract = Join-Path $workDir "engines"
+            [System.IO.Compression.ZipFile]::ExtractToDirectory($enginesZip, $enginesExtract)
+            $enginesDeploySource = Join-Path $enginesExtract "Engines"
+            Write-Host "  Downloaded backup engines ($([math]::Round((Get-Item $enginesZip).Length / 1MB, 1)) MB), SHA256 verified."
+        } catch {
+            Write-Host "  WARNING: backup engines could not be downloaded ($($_.Exception.Message)). The engines already installed are kept." -ForegroundColor Yellow
+        }
+    }
 }
 
 # ----------------------------------------------------------------------------
@@ -438,13 +493,17 @@ Deploy-Agent -Name "Watchdog Agent" -SourceDir $extractedWatchdogAgent -TargetDi
 # Backup components (CO-DEV-BKP-001): the Backup Worker, signed-update Updater, Tray status app
 # and the pinned backup engines live next to ControlAgent - the agent resolves them relative to
 # its own install root. Optional so older packages without them still install.
-foreach ($component in @("BackupWorker", "Updater", "Tray", "Engines")) {
+foreach ($component in @("BackupWorker", "Updater", "Tray")) {
     $componentSource = Join-Path $extractDir "CloudOrcAgents-win-x64\$component"
     if (Test-Path $componentSource) {
         Deploy-Agent -Name $component -SourceDir $componentSource -TargetDir (Join-Path $InstallRoot $component)
     } else {
         Write-Host "  Package has no $component - skipped." -ForegroundColor Yellow
     }
+}
+# Engines: replaced only when a new engine set was downloaded (or came inside an older package).
+if ($enginesDeploySource -and (Test-Path $enginesDeploySource)) {
+    Deploy-Agent -Name "Engines" -SourceDir $enginesDeploySource -TargetDir (Join-Path $InstallRoot "Engines")
 }
 # Remote Workspace panel (WorkspaceUI), same layout and Run entry as the Inno Setup installer:
 # {InstallRoot}\WorkspaceUI\CloudOrc.WorkspaceUI.exe. The Watch starts it in every user session
