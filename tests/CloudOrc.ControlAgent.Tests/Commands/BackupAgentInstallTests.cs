@@ -66,4 +66,16 @@ public class BackupAgentInstallTests
             BackupAgentPresence.Probe = null;
         }
     }
+
+    [Fact]
+    public void BackupDelegated_ButSyncOn_StillOffersTheFolderPicker()
+    {
+        // A cloud server whose backup runs in the separate Backup Agent still syncs folders into Space:
+        // the "Add folder" picker needs discovery.browse from THIS agent.
+        var paths = new BackupPaths(Options.Create(new ControlAgentOptions { DataDirectory = Path.GetTempPath() }), Options.Create(new BackupOptions { Enabled = false }));
+        var withSync = new AgentCapabilitiesProvider(Options.Create(new BackupOptions { Enabled = false }), paths, Options.Create(new CloudOrc.ControlAgent.Sync.SyncOptions { Enabled = true }));
+        Assert.Contains(AgentCapabilities.DiscoveryV1, withSync.Capabilities);
+        var neither = new AgentCapabilitiesProvider(Options.Create(new BackupOptions { Enabled = false }), paths, Options.Create(new CloudOrc.ControlAgent.Sync.SyncOptions { Enabled = false }));
+        Assert.DoesNotContain(AgentCapabilities.DiscoveryV1, neither.Capabilities);
+    }
 }

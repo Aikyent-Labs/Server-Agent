@@ -39,9 +39,9 @@ public sealed class AgentCapabilitiesProvider : IAgentCapabilitiesProvider
             caps.Add(AgentCapabilities.BackupDelegatedV1);
         }
 
-        if (options.Value.Enabled)
+        if (options.Value.Enabled || syncOptions?.Value.Enabled == true)
         {
-            // discovery.browse is registered with the backup handlers (folder picker).
+            // discovery.browse: folder picker for backup AND for AikySpace sync ("Add folder"), see Program.cs.
             caps.Add(AgentCapabilities.DiscoveryV1);
         }
 

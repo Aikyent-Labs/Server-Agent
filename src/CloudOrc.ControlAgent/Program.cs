@@ -373,6 +373,13 @@ if (backendOptions.Enabled)
         builder.Services.AddSingleton<ITypedCommandHandler, VerifyHandler>();
         builder.Services.AddSingleton<ITypedCommandHandler, MaintenanceHandler>();
         builder.Services.AddSingleton<ITypedCommandHandler, RestoreExecuteHandler>();
+    }
+
+    if (backupOptions.Enabled || syncOptions.Enabled)
+    {
+        // discovery.browse (read-only folder picker): the backup "what to back up" picker AND the AikySpace
+        // "Add folder to sync" picker. A server whose backup is delegated to the separate Backup Agent still
+        // syncs, so its folders must be listable by this agent too.
         builder.Services.AddSingleton<ITypedCommandHandler, DiscoveryBrowseHandler>();
     }
 
