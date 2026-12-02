@@ -266,12 +266,60 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
     /// </summary>
     private string? _lastHidingDecision;
 
+    /// <summary>How long CloudOrc may be unreachable in a running session before the TSPlus panel takes over.</summary>
+    public static readonly TimeSpan StepAsideAfter = TimeSpan.FromSeconds(45);
+
+    private DateTime? _problemSince;
+    private DateTime? _agentDownSince; // the local CloudOrc agent (token, policy) does not answer the pipe
+    private bool _firstLoadDone;
+    private bool _everConnected;
+    private bool _stepAside;
+    private bool _cacheLoaded;
+
+    /// <summary>
+    /// Never two panels (owner rule 2 Dec 2026): when CloudOrc works, ONLY this panel (TSPlus panel hidden);
+    /// when there is a problem (backend / agent not reachable, not enrolled), ONLY the TSPlus panel - this
+    /// panel steps aside and comes back by itself when the connection is back. At sign-in a failure steps aside
+    /// at once; in a running session after <see cref="StepAsideAfter"/> so a short network blip does not flip panels.
+    /// </summary>
+    public bool StepAside
+    {
+        get => _stepAside;
+        private set
+        {
+            if (!Set(ref _stepAside, value)) return;
+            Log.Write(value
+                ? "CloudOrc not reachable: panel steps aside, TSPlus panel shown."
+                : "CloudOrc reachable: panel shown, TSPlus panel hidden.");
+        }
+    }
+
+    private bool ComputeStepAside()
+    {
+        if (PreviewLauncher) return false;
+        if (!_cacheLoaded) return _stepAside; // decide only once the last session's context is read
+        // Before the first answer: trust the last session (cached context = it worked) - else let TSPlus show.
+        if (!_firstLoadDone) return Context is null;
+        if (!_everConnected && ConnectionState != "connected") return true; // failed at sign-in
+        // A problem = CloudOrc backend not reachable OR the local agent down (without it the panel's token
+        // and policy cannot be renewed, even if a still-valid token keeps backend calls working a while).
+        DateTime? backendSince = ConnectionState == "connected" ? null : _problemSince;
+        DateTime? since = backendSince is null ? _agentDownSince
+            : _agentDownSince is null ? backendSince
+            : backendSince < _agentDownSince ? backendSince : _agentDownSince;
+        return since is { } t && DateTime.UtcNow - t >= StepAsideAfter;
+    }
+
     private void UpdateTsplusHiding()
     {
+        StepAside = ComputeStepAside();
         var ctx = Context;
         // Decide only once the app list is known: deciding before it would show the TSPlus panel for a moment.
-        if (ctx is null || !_appsKnown) return;
-        var hide = ctx.WorkspaceEnabled && (ctx.HideTsplusPanel || (IsSeamless && HasPublishedApps)) && !_fallbackKeepTsplus && !PreviewLauncher;
+        if (!_appsKnown) return;
+        var hide = !StepAside
+            && ctx is not null
+            && ctx.WorkspaceEnabled && (ctx.HideTsplusPanel || (IsSeamless && HasPublishedApps))
+            && !_fallbackKeepTsplus && !PreviewLauncher;
         var decision = $"launcherMode={IsSeamless} apps={PublishedApps.Count} hideTsplus={hide}" + (_fallbackKeepTsplus ? " (fallback switch: TSPlus panel kept)" : string.Empty);
         if (decision != _lastHidingDecision)
         {
@@ -307,6 +355,7 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
         // 1) Cached apps first: instant and works offline.
         var cached = LocalCache.Load();
         if (cached?.Context is not null) Context = cached.Context;
+        _cacheLoaded = true;
         SetApps(cached?.Apps); // includes the TSPlus-published apps even with no cache and no backend
 
 
@@ -363,10 +412,13 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
             }
             catch (WorkspaceApiException ex)
             {
+                _firstLoadDone = true;
                 HandleOffline(ex);
                 return false;
             }
 
+            _firstLoadDone = true;
+            UpdateTsplusHiding();
             await Task.WhenAll(LoadAppsAsync(), LoadCapsAsync(), LoadBackupAsync(), LoadAlertsAsync());
             LocalCache.Save(Context, _apps);
             return true;
@@ -394,9 +446,17 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
         var hello = await _pipe.SendAsync(new WorkspacePipeRequest { Action = WorkspaceProtocol.ActionHeartbeat, UiVersion = AppInfo.Version, State = WorkspaceSessionState.StateRunning }, _cts.Token);
         if (hello is null)
         {
+            _agentDownSince ??= DateTime.UtcNow;
             if (ConnectionState == "connected") SetConnection("degraded", "Agent offline");
             AgentVersion = "-";
+            UpdateTsplusHiding();
             return;
+        }
+
+        if (_agentDownSince is not null)
+        {
+            _agentDownSince = null;
+            UpdateTsplusHiding();
         }
 
         AgentVersion = hello.AgentVersion ?? "-";
@@ -437,8 +497,19 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
 
     private void SetConnection(string state, string text)
     {
+        if (state == "connected")
+        {
+            _problemSince = null;
+            _everConnected = true;
+        }
+        else
+        {
+            _problemSince ??= DateTime.UtcNow;
+        }
+
         ConnectionState = state;
         ConnectionText = text;
+        UpdateTsplusHiding();
     }
 
     private async Task LoadLogoAsync(string? url)

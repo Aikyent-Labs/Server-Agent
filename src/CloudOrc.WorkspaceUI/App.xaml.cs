@@ -130,7 +130,10 @@ public partial class App : Application
             Shutdown(0);
         };
         controller.RestartRequested += () => Dispatcher.BeginInvoke(() => RestartSelf(shell));
-        shell.Show();
+        // Never two panels: without a cached context (first sign-in) wait for CloudOrc's answer - the window
+        // comes up when it is reachable, otherwise the TSPlus panel stays (see WorkspaceController.StepAside).
+        if (LocalCache.Load()?.Context is not null || force) shell.Show();
+        else Log.Write("No cached workspace context: panel waits for CloudOrc before showing.");
 
         _fallback = new FallbackGuard(Environment.UserName, Dispatcher);
         _fallback.AltTabChanged += (on, why) => shell.SetAltTabEnabled(on, why);

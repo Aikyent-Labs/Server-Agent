@@ -471,6 +471,7 @@ public partial class ShellWindow : Window
                 break;
             case nameof(WorkspaceController.ConnectionState):
                 UpdateConnectionDot();
+                ApplyStepAside();
                 // Connection back while Support is open: load the topics so the form comes back by itself.
                 if (_c.ConnectionState == "connected" && TabSupport.Visibility == Visibility.Visible) _ = LoadTicketCategoriesAsync();
                 break;
@@ -479,11 +480,16 @@ public partial class ShellWindow : Window
                 if (p is not null)
                 {
                     _pinned = p.PanelPinned;
-                    _leftSide = p.PanelSide == "left";
                     UpdatePinGlyph();
-                    ApplySide();
                 }
 
+                UpdateSideFromMode();
+                break;
+            case nameof(WorkspaceController.ShowLauncher):
+                UpdateSideFromMode();
+                break;
+            case nameof(WorkspaceController.StepAside):
+                ApplyStepAside();
                 break;
         }
     }
@@ -920,6 +926,32 @@ public partial class ShellWindow : Window
         _leftSide = SideLeft.IsChecked == true;
         ApplySide();
         _ = _c.SavePreferencesAsync(new { panelSide = _leftSide ? "left" : "right" });
+    }
+
+    /// <summary>Never two panels: while CloudOrc has a problem this window is hidden and the TSPlus panel shows.</summary>
+    private void ApplyStepAside()
+    {
+        if (_c.StepAside)
+        {
+            if (IsVisible) Hide();
+        }
+        else if (!IsVisible && !_closeAllowed)
+        {
+            Show();
+            Reposition();
+        }
+    }
+
+    /// <summary>
+    /// Floating Panel / RemoteApp / .connect / browser (launcher) session: the panel sits on the LEFT, where the
+    /// TSPlus panel used to be. Full remote desktop: on the RIGHT.
+    /// </summary>
+    private void UpdateSideFromMode()
+    {
+        var left = _c.IsSeamless;
+        if (left == _leftSide) return;
+        _leftSide = left;
+        ApplySide();
     }
 
     private void ApplySide()
