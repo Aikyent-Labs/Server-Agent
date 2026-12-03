@@ -22,7 +22,23 @@ public sealed class TsplusPanelHider
     /// panel of ".connect" Remote App clients, which TSPlus draws from svcr.exe with the title "Remote App".
     /// svcr.exe shows other TSPlus windows too, so for it only that exact title is matched.
     /// </summary>
-    private static readonly (string Process, string? Title)[] Targets = [("floatingpanel", null), ("svcr", "Remote App")];
+    private static readonly (string Process, string? Title)[] Targets = BuildTargets();
+
+    /// <summary>
+    /// Built-in names, plus whatever program TSPlus is configured to launch as the Floating Panel on this
+    /// server (AppControl.ini) - e.g. a CloudOrc wrapper like CloudeFloatingPanel.exe - so its window is hidden too.
+    /// </summary>
+    private static (string Process, string? Title)[] BuildTargets()
+    {
+        var list = new List<(string Process, string? Title)> { ("floatingpanel", null), ("cloudefloatingpanel", null), ("svcr", "Remote App") };
+        foreach (var name in TsplusAppSource.FloatingPanelProcessNames())
+        {
+            if (!list.Any(t => string.Equals(t.Process, name, StringComparison.OrdinalIgnoreCase))) list.Add((name, null));
+        }
+
+        Log.Write("TSPlus panel programs watched: " + string.Join(", ", list.Select(t => t.Title is null ? t.Process : $"{t.Process} (\"{t.Title}\")")));
+        return [.. list];
+    }
 
     private static IEnumerable<(Process Process, string? Title)> TargetProcesses()
     {

@@ -122,6 +122,7 @@ public partial class App : Application
         _controller = controller;
 
         var shell = new ShellWindow(controller);
+        controller.DetectLauncherMode(); // left (Floating Panel / RemoteApp) or right (desktop) BEFORE the first Show
         controller.WorkspaceUnavailable += reason =>
         {
             Log.Write($"Workspace panel not enabled for this user/server ({reason}); exiting quietly.");

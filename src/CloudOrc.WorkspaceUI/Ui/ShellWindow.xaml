@@ -60,16 +60,19 @@
                         ToolTip="Hide (Esc)" AutomationProperties.Name="Hide panel"/>
               </StackPanel>
               <StackPanel Orientation="Horizontal">
-                <Image Source="{Binding Logo}" Height="26" MaxWidth="90" Margin="0,0,8,0" Stretch="Uniform"
-                       Visibility="{Binding Logo, Converter={StaticResource NullToVis}}"/>
-                <!-- No partner logo: rounded CloudOrc tile -->
+                <!-- No partner logo: rounded CloudOrc tile + brand name -->
                 <Border Width="36" Height="36" CornerRadius="10" Background="{DynamicResource RailBg}" Margin="0,0,10,0" VerticalAlignment="Center"
                         Visibility="{Binding Logo, Converter={StaticResource NullToVis}, ConverterParameter=invert}">
                   <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE753;" FontSize="18" Foreground="#60A5FA"
                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
                 <StackPanel>
-                  <TextBlock Text="{Binding BrandName}" Style="{StaticResource Title}"/>
+                  <!-- Partner logo (white label): shown like the portal header - the logo carries the name -->
+                  <Image Source="{Binding Logo}" Height="34" MaxWidth="230" HorizontalAlignment="Left" Stretch="Uniform"
+                         RenderOptions.BitmapScalingMode="HighQuality" ToolTip="{Binding BrandName}"
+                         Visibility="{Binding Logo, Converter={StaticResource NullToVis}}"/>
+                  <TextBlock Text="{Binding BrandName}" Style="{StaticResource Title}"
+                             Visibility="{Binding Logo, Converter={StaticResource NullToVis}, ConverterParameter=invert}"/>
                   <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
                     <Ellipse x:Name="HeaderDot" Width="8" Height="8" Fill="{DynamicResource Ok}" Margin="0,0,6,0" VerticalAlignment="Center"/>
                     <TextBlock Style="{StaticResource Small}" Text="{Binding ConnectionText}"/>

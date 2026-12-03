@@ -258,7 +258,16 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
     /// <summary>Developer preview (Debug builds, --preview-launcher): show "Your Apps" in a desktop session.</summary>
     public static bool PreviewLauncher { get; set; }
 
-    private void UpdateSeamless() => IsSeamless = PreviewLauncher || SessionActions.IsSeamlessSession() || TsplusPanelHider.Instance.HasPanelWindow();
+    private bool? _floatingPanelSeat; // TSPlus seat setting, read once
+
+    private void UpdateSeamless()
+    {
+        _floatingPanelSeat ??= TsplusAppSource.IsFloatingPanelSeat();
+        IsSeamless = PreviewLauncher || _floatingPanelSeat == true || SessionActions.IsSeamlessSession() || TsplusPanelHider.Instance.HasPanelWindow();
+    }
+
+    /// <summary>Decide launcher (left) vs desktop (right) before the window is first shown - no right-then-left jump.</summary>
+    public void DetectLauncherMode() => UpdateSeamless();
 
     /// <summary>
     /// Hide the TSPlus floating panel when the admin asked for it, or automatically in a seamless session —

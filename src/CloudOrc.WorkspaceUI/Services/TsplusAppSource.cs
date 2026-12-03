@@ -56,7 +56,9 @@ public static class TsplusAppSource
             var name = Get(props, "appname");
             var path = Unquote(Get(props, "path"));
             var startup = Unquote(Get(props, "startup"));
+            // Some TSPlus versions keep the argument (for a folder: the folder to open) in appcmdline.
             var cmdline = Get(props, "cmdline");
+            if (string.IsNullOrWhiteSpace(Unquote(cmdline))) cmdline = Get(props, "appcmdline");
             if (string.IsNullOrWhiteSpace(path) || IsTsplusShell(name, path)) continue;
 
             var applies = IsYes(Get(props, "all_users"))
@@ -66,7 +68,10 @@ public static class TsplusAppSource
 
             var isFolder = IsFolderLauncher(path);
             if (isFolder && string.IsNullOrWhiteSpace(Unquote(cmdline)) && string.IsNullOrWhiteSpace(startup)) continue; // no folder to open
-            if (!seen.Add($"{path}|{cmdline}")) continue;
+            // Same entry twice = same launcher, arguments, start folder AND name. Every TSPlus folder uses the
+            // same launcher (folder.exe) - comparing only path + arguments merged folders that differ by start
+            // folder, so the panel showed fewer folders than the TSPlus panel.
+            if (!seen.Add($"{path}|{Unquote(cmdline)}|{startup}|{name.Trim()}")) continue;
 
             result.Add(new PublishedApp
             {
@@ -86,6 +91,96 @@ public static class TsplusAppSource
     {
         var file = Path.GetFileName(path).ToLowerInvariant();
         return file is "folder.exe" or "cloudeopenvirtualfolder.lnk" or "cloudeopenvirtualfolder.cmd" or "cloudeopenvirtualfolder.exe";
+    }
+
+    /// <summary>
+    /// True when TSPlus gives this user the Floating Panel (a launcher session, no desktop): the user is on the
+    /// Floating Panel entry of AppControl.ini (users=, groups= or all_users=yes). Same rule as the backend
+    /// (tsplusIniConfig detectSeatSessionModeFromAppControlSections). Read once, before the panel is shown, so it
+    /// opens on the correct side straight away.
+    /// </summary>
+    public static bool IsFloatingPanelSeat()
+    {
+        try
+        {
+            var ini = IniCandidates.FirstOrDefault(File.Exists);
+            if (ini is null) return false;
+            return IsFloatingPanelSeat(File.ReadAllLines(ini), Environment.UserName, CurrentUserGroupNames());
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"TSPlus seat mode could not be read: {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Process names (no .exe) of the Floating Panel programs this server's TSPlus configuration launches -
+    /// e.g. FloatingPanel, or a CloudOrc wrapper such as CloudeFloatingPanel. The TSPlus panel hider hides
+    /// those windows whatever the program is called. Shells / script hosts are never returned.
+    /// </summary>
+    public static IReadOnlyList<string> FloatingPanelProcessNames()
+    {
+        try
+        {
+            var ini = IniCandidates.FirstOrDefault(File.Exists);
+            return ini is null ? [] : FloatingPanelProcessNames(File.ReadAllLines(ini));
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"TSPlus floating panel program could not be read: {ex.Message}");
+            return [];
+        }
+    }
+
+    private static readonly HashSet<string> NeverHide = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "explorer", "cmd", "powershell", "pwsh", "wscript", "cscript", "rundll32", "svchost", "mstsc", "conhost", "cloudorc.workspaceui",
+    };
+
+    /// <summary>Pure: Floating Panel program names from AppControl.ini lines.</summary>
+    internal static IReadOnlyList<string> FloatingPanelProcessNames(IEnumerable<string> lines)
+    {
+        var names = new List<string>();
+        foreach (var (section, props) in Sections(lines))
+        {
+            if (!IsFloatingPanelEntry(section, props)) continue;
+            var path = Unquote(Get(props, "path"));
+            if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+            var name = Path.GetFileNameWithoutExtension(path);
+            if (string.IsNullOrWhiteSpace(name) || NeverHide.Contains(name)) continue;
+            if (!names.Contains(name, StringComparer.OrdinalIgnoreCase)) names.Add(name);
+        }
+
+        return names;
+    }
+
+    private static bool IsFloatingPanelEntry(string section, Dictionary<string, string> props)
+    {
+        var name = Get(props, "appname");
+        var file = Path.GetFileName(Unquote(Get(props, "path"))).ToLowerInvariant();
+        return (name.Contains("floating", StringComparison.OrdinalIgnoreCase) && name.Contains("panel", StringComparison.OrdinalIgnoreCase))
+            || section.Contains("floatingpanel", StringComparison.OrdinalIgnoreCase)
+            || file is "floatingpanel.exe" or "floatingpanel.cmd" || file.Contains("cloudefloatingpanel");
+    }
+
+    /// <summary>Pure: is the user assigned to a TSPlus Floating Panel entry?</summary>
+    internal static bool IsFloatingPanelSeat(IEnumerable<string> lines, string userName, IReadOnlyCollection<string> userGroups)
+    {
+        var me = Bare(userName);
+        var groups = new HashSet<string>(userGroups.Select(Bare), StringComparer.OrdinalIgnoreCase);
+        foreach (var (section, props) in Sections(lines))
+        {
+            if (!IsFloatingPanelEntry(section, props)) continue;
+            if (IsYes(Get(props, "all_users"))
+                || SplitNames(Get(props, "users")).Any(u => string.Equals(Bare(u), me, StringComparison.OrdinalIgnoreCase))
+                || SplitNames(Get(props, "groups")).Any(g => groups.Contains(Bare(g))))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsTsplusShell(string name, string path)

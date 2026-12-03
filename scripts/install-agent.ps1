@@ -111,8 +111,12 @@ $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 # PowerShell variable names are case-insensitive: $checksumPath (the download target, below) would
 # overwrite the -ChecksumPath parameter, so the local-package parameters are copied first.
-$localPackageSource = $PackagePath
-$localChecksumSource = $ChecksumPath
+$localPackageSource = if ($PackagePath) { [IO.Path]::GetFullPath($PackagePath) } else { "" }
+$localChecksumSource = if ($ChecksumPath) { [IO.Path]::GetFullPath($ChecksumPath) } else { "" }
+if ($DotnetRuntimeInstaller) { $DotnetRuntimeInstaller = [IO.Path]::GetFullPath($DotnetRuntimeInstaller) }
+# Never stand inside an install folder: a shell whose current folder is e.g. ...\Agents\ControlAgent keeps
+# that folder in use and Windows refuses to replace it ("Cannot remove the item ... because it is in use").
+Set-Location -Path $env:SystemRoot
 $PackageAssetName = "CloudOrcAgents-win-x64.zip"
 $ChecksumAssetName = "CloudOrcAgents-win-x64.sha256"
 $EnginesAssetName = "CloudOrcEngines-win-x64.zip"
@@ -465,9 +469,11 @@ function Deploy-Agent {
     $preservedConfig = Backup-ExistingConfig -InstallDir $TargetDir
 
     if (Test-Path $TargetDir) {
+        # Empty the folder instead of deleting it: the folder itself stays, so another window whose current
+        # folder is this install folder (a PowerShell / Explorer opened there) no longer blocks the upgrade.
         # Retry: a file can stay locked for a moment after its process exits (or while antivirus scans it).
         for ($attempt = 1; ; $attempt++) {
-            try { Remove-Item -Recurse -Force $TargetDir -ErrorAction Stop; break }
+            try { Get-ChildItem -LiteralPath $TargetDir -Force | Remove-Item -Recurse -Force -ErrorAction Stop; break }
             catch {
                 if ($attempt -ge 10) { throw }
                 Start-Sleep -Seconds 2
