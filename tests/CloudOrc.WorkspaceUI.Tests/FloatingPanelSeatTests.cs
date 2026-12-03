@@ -71,4 +71,29 @@ public sealed class FloatingPanelSeatTests
         string[] shell = ["[App1]", "appname=Floating Panel", @"path=C:\Windows\explorer.exe", "all_users=yes"];
         Assert.Empty(TsplusAppSource.FloatingPanelProcessNames(shell)); // never a shell
     }
+
+    [Fact]
+    public void Group_membership_is_also_read_live_not_only_from_the_logon_snapshot()
+    {
+        // Every local account is in at least one local group (Users / Administrators).
+        Assert.NotEmpty(TsplusAppSource.LiveLocalGroups(System.Environment.UserName));
+        Assert.Empty(TsplusAppSource.LiveLocalGroups("no-such-user-" + System.Guid.NewGuid().ToString("N")[..8]));
+    }
+
+    [Fact]
+    public void Entries_left_out_are_explained_for_the_log()
+    {
+        string[] ini =
+        [
+            "[App1]", "appname=Reports", @"path=C:\TSplusilesolder.exe", @"cmdline=D:\WS\Reports", @"groups=SRV\seat_access_9", "users=",
+            "[App2]", "appname=Export", @"path=C:\TSplusilesolder.exe", @"cmdline=D:\WS\Export", "users=ravi",
+            "[App3]", "appname=Export", @"path=C:\TSplusilesolder.exe", @"cmdline=D:\WS\Export", "users=ravi",
+        ];
+        var apps = TsplusAppSource.ForUser(ini, "ravi", [], out var skipped);
+        Assert.Single(apps);
+        Assert.Contains(skipped, s => s.StartsWith("Reports (not assigned") && s.Contains("seat_access_9"));
+        Assert.Contains("Export (duplicate)", skipped);
+        // the same seat once its access group is known (e.g. read live) gets the folder
+        Assert.Equal(2, TsplusAppSource.ForUser(ini, "ravi", ["seat_access_9"]).Count);
+    }
 }

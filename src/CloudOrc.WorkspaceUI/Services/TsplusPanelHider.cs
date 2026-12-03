@@ -53,7 +53,8 @@ public sealed class TsplusPanelHider
         if (title is null) return true;
         var sb = new System.Text.StringBuilder(128);
         GetWindowText(h, sb, sb.Capacity);
-        return string.Equals(sb.ToString(), title, StringComparison.Ordinal);
+        // "Remote App", also with a suffix some TSPlus versions add (e.g. "Remote App - <name>").
+        return sb.ToString().StartsWith(title, StringComparison.OrdinalIgnoreCase);
     }
 
     private sealed record Original(long ExStyle, bool WasLayered, byte Alpha, uint Key, uint Flags, int Width, int Height, bool Shrunk);
@@ -252,6 +253,47 @@ public sealed class TsplusPanelHider
             _lastSeen = seen;
             Log.Write($"TSPlus panel windows in this session: {seen} (seamless={seamless}).");
         }
+
+        if (seen == 0 && DateTime.UtcNow - _lastDiag > TimeSpan.FromMinutes(1))
+        {
+            _lastDiag = DateTime.UtcNow;
+            LogTsplusWindows();
+        }
+    }
+
+    private DateTime _lastDiag = DateTime.MinValue;
+
+    /// <summary>Hiding is on but no TSPlus panel was found: log the TSPlus windows of this session (support).</summary>
+    private void LogTsplusWindows()
+    {
+        var found = new List<string>();
+        foreach (var p in Process.GetProcesses())
+        {
+            using (p)
+            {
+                try
+                {
+                    if (p.SessionId != _session) continue;
+                    var path = p.MainModule?.FileName ?? string.Empty;
+                    if (path.IndexOf(@"\TSplus\", StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    foreach (var h in TopLevelWindows(p.Id))
+                    {
+                        if (!IsWindowVisible(h)) continue;
+                        var sb = new System.Text.StringBuilder(128);
+                        GetWindowText(h, sb, sb.Capacity);
+                        found.Add($"{p.ProcessName}: \"{sb}\"");
+                    }
+                }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+                {
+                    // process gone / not ours
+                }
+            }
+        }
+
+        Log.Write(found.Count == 0
+            ? "TSPlus panel not found; no visible TSPlus windows in this session."
+            : "TSPlus panel not found; visible TSPlus windows: " + string.Join(", ", found.Take(20)));
     }
 
     /// <summary>

@@ -33,7 +33,18 @@ public static class TsplusAppSource
             var ini = IniCandidates.FirstOrDefault(File.Exists);
             if (ini is null) return [];
             var groups = CurrentUserGroupNames();
-            return ForUser(File.ReadAllLines(ini), Environment.UserName, groups);
+            var lines = File.ReadAllLines(ini);
+            var apps = ForUser(lines, Environment.UserName, groups, out var skipped);
+            var summary = $"TSPlus apps for {Environment.UserName}: {apps.Count} ({string.Join(", ", apps.Select(a => a.Name))})"
+                + (skipped.Count > 0 ? $"; skipped: {string.Join("; ", skipped)}" : string.Empty)
+                + $"; groups: {string.Join(", ", groups.Select(Bare))}";
+            if (summary != _lastSummary)
+            {
+                _lastSummary = summary;
+                Log.Write(summary);
+            }
+
+            return apps;
         }
         catch (Exception ex)
         {
@@ -42,9 +53,16 @@ public static class TsplusAppSource
         }
     }
 
+    private static string? _lastSummary;
+
     /// <summary>Pure: parse AppControl.ini lines and keep the entries this user gets.</summary>
-    internal static List<PublishedApp> ForUser(IEnumerable<string> lines, string userName, IReadOnlyCollection<string> userGroups)
+    internal static List<PublishedApp> ForUser(IEnumerable<string> lines, string userName, IReadOnlyCollection<string> userGroups) =>
+        ForUser(lines, userName, userGroups, out _);
+
+    /// <summary>As above, plus why each folder / app entry that names a launcher was left out (for the log).</summary>
+    internal static List<PublishedApp> ForUser(IEnumerable<string> lines, string userName, IReadOnlyCollection<string> userGroups, out List<string> skipped)
     {
+        skipped = [];
         var me = Bare(userName);
         var groups = new HashSet<string>(userGroups.Select(Bare), StringComparer.OrdinalIgnoreCase);
         var result = new List<PublishedApp>();
@@ -64,14 +82,26 @@ public static class TsplusAppSource
             var applies = IsYes(Get(props, "all_users"))
                 || SplitNames(Get(props, "users")).Any(u => string.Equals(Bare(u), me, StringComparison.OrdinalIgnoreCase))
                 || SplitNames(Get(props, "groups")).Any(g => groups.Contains(Bare(g)));
-            if (!applies) continue;
+            if (!applies)
+            {
+                if (IsFolderLauncher(path) || skipped.Count < 12) skipped.Add($"{name} (not assigned: users={Get(props, "users")} groups={Get(props, "groups")})");
+                continue;
+            }
 
             var isFolder = IsFolderLauncher(path);
-            if (isFolder && string.IsNullOrWhiteSpace(Unquote(cmdline)) && string.IsNullOrWhiteSpace(startup)) continue; // no folder to open
+            if (isFolder && string.IsNullOrWhiteSpace(Unquote(cmdline)) && string.IsNullOrWhiteSpace(startup))
+            {
+                skipped.Add($"{name} (folder without target)");
+                continue;
+            }
             // Same entry twice = same launcher, arguments, start folder AND name. Every TSPlus folder uses the
             // same launcher (folder.exe) - comparing only path + arguments merged folders that differ by start
             // folder, so the panel showed fewer folders than the TSPlus panel.
-            if (!seen.Add($"{path}|{Unquote(cmdline)}|{startup}|{name.Trim()}")) continue;
+            if (!seen.Add($"{path}|{Unquote(cmdline)}|{startup}|{name.Trim()}"))
+            {
+                skipped.Add($"{name} (duplicate)");
+                continue;
+            }
 
             result.Add(new PublishedApp
             {
@@ -265,8 +295,50 @@ public static class TsplusAppSource
             Marshal.FreeHGlobal(buffer);
         }
 
+        // The logon token is a snapshot: CloudOrc adds a seat to its folder access groups after sign-in, and
+        // TSPlus checks membership live - so do the same (local groups of this account, now).
+        foreach (var g in LiveLocalGroups(Environment.UserName))
+        {
+            if (!names.Contains(g, StringComparer.OrdinalIgnoreCase)) names.Add(g);
+        }
+
         return names;
     }
+
+    /// <summary>Local groups the account is in right now (NetUserGetLocalGroups, indirect included). Empty on error.</summary>
+    internal static List<string> LiveLocalGroups(string user)
+    {
+        var result = new List<string>();
+        try
+        {
+            var rc = NetUserGetLocalGroups(null, user, 0, 1 /* LG_INCLUDE_INDIRECT */, out var buf, -1, out var read, out _);
+            if (rc != 0 || buf == IntPtr.Zero) return result;
+            try
+            {
+                for (var i = 0; i < read; i++)
+                {
+                    var name = Marshal.PtrToStringUni(Marshal.ReadIntPtr(buf, i * IntPtr.Size));
+                    if (!string.IsNullOrWhiteSpace(name)) result.Add(name);
+                }
+            }
+            finally
+            {
+                NetApiBufferFree(buf);
+            }
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            // not available: token groups only
+        }
+
+        return result;
+    }
+
+    [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int NetUserGetLocalGroups(string? server, string user, int level, int flags, out IntPtr buf, int prefMaxLen, out int entriesRead, out int totalEntries);
+
+    [DllImport("netapi32.dll")]
+    private static extern int NetApiBufferFree(IntPtr buf);
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int length, out int returnLength);
