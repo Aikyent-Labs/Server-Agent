@@ -117,6 +117,7 @@ builder.Services.Configure<BackupOptions>(builder.Configuration.GetSection(Backu
 builder.Services.Configure<ActivationOptions>(builder.Configuration.GetSection(ActivationOptions.SectionName));
 builder.Services.Configure<UpdateOptions>(builder.Configuration.GetSection(UpdateOptions.SectionName));
 builder.Services.Configure<CloudOrc.ControlAgent.Sync.SyncOptions>(builder.Configuration.GetSection(CloudOrc.ControlAgent.Sync.SyncOptions.SectionName));
+builder.Services.Configure<CloudOrc.ControlAgent.FileTransfer.FileFetchOptions>(builder.Configuration.GetSection(CloudOrc.ControlAgent.FileTransfer.FileFetchOptions.SectionName));
 
 var syncOptions =
     builder.Configuration.GetSection(CloudOrc.ControlAgent.Sync.SyncOptions.SectionName).Get<CloudOrc.ControlAgent.Sync.SyncOptions>()
@@ -342,6 +343,11 @@ if (backendOptions.Enabled)
     builder.Services.AddSingleton<ITypedCommandHandler, AgentUpdateHandler>();
     builder.Services.AddSingleton<ITypedCommandHandler, CredentialRenewHandler>();
     builder.Services.AddSingleton<ITypedCommandHandler, BackupAgentInstallHandler>();
+    // file.fetch: fast parallel, resumable download of Explorer uploads onto this server
+    builder.Services.AddSingleton<ITypedCommandHandler>(sp => new CloudOrc.ControlAgent.FileTransfer.FileFetchHandler(
+        sp.GetRequiredService<IOptions<CloudOrc.ControlAgent.FileTransfer.FileFetchOptions>>(),
+        sp.GetRequiredService<IOptions<BackendConnectionOptions>>(),
+        sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CloudOrc.ControlAgent.FileTransfer.FileFetchHandler>>()));
 
     if (backupOptions.Enabled)
     {
