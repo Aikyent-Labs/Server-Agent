@@ -21,7 +21,9 @@ public sealed class AgentCapabilitiesProvider : IAgentCapabilitiesProvider
             AgentCapabilities.ActivationCodeV1,
             AgentCapabilities.SessionRenewV1,
             AgentCapabilities.WorkspaceUiV1,
-            AgentCapabilities.WorkspaceFallbackV1
+            AgentCapabilities.WorkspaceFallbackV1,
+            // fast parallel, resumable file transfer for Explorer uploads (FileTransfer/FileFetchHandler)
+            Agent.Contracts.FileTransfer.FileTransferCapabilities.FetchV1
         };
 
         if (Directory.Exists(paths.UpdaterDirectory))

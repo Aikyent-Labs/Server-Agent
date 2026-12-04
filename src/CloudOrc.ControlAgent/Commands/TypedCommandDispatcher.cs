@@ -75,7 +75,8 @@ public sealed class TypedCommandDispatcher : ITypedCommandRouter
     public bool TryRoute(string json, string? commandType)
     {
         if (!BackupCommandTypes.IsTyped(commandType) && !Agent.Contracts.Sync.SyncCommandTypes.IsSync(commandType)
-            && !Agent.Contracts.Workspace.WorkspaceCommandTypes.IsWorkspace(commandType))
+            && !Agent.Contracts.Workspace.WorkspaceCommandTypes.IsWorkspace(commandType)
+            && !Agent.Contracts.FileTransfer.FileTransferCommandTypes.IsFileTransfer(commandType))
         {
             return false;
         }
