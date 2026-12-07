@@ -109,6 +109,8 @@ public sealed class WindowTracker : IDisposable
     private static readonly HashSet<string> InfrastructureProcesses = new(StringComparer.OrdinalIgnoreCase)
     {
         "rdpinit.exe", "rdpshell.exe", "svcr.exe", "floatingpanel.exe", "ctfmon.exe",
+        // TSPlus session shell: Remote Taskbar / panel (RTaskbar), HTML5 taskbar, shell host, web IME / printing.
+        "rtaskbar.exe", "ltaskbar.exe", "alternateshell.exe", "webime.exe", "webprint.exe",
     };
 
     internal static bool IsInfrastructure(string? processPath) =>

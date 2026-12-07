@@ -30,7 +30,10 @@ public sealed class TsplusPanelHider
     /// </summary>
     private static (string Process, string? Title)[] BuildTargets()
     {
-        var list = new List<(string Process, string? Title)> { ("floatingpanel", null), ("cloudefloatingpanel", null), ("svcr", "Remote App") };
+        // RTaskbar.exe: on newer TSPlus builds FloatingPanel.exe only starts RTaskbar, which draws the panel itself
+        // (window "Talisman": the Windows-orb launcher in .connect, the icon column in HTML5). Seen on
+        // 163.223.145.113 on 7 Dec 2026: FloatingPanel.exe running with no window, the panel was RTaskbar.
+        var list = new List<(string Process, string? Title)> { ("floatingpanel", null), ("cloudefloatingpanel", null), ("rtaskbar", null), ("svcr", "Remote App") };
         foreach (var name in TsplusAppSource.FloatingPanelProcessNames())
         {
             if (!list.Any(t => string.Equals(t.Process, name, StringComparison.OrdinalIgnoreCase))) list.Add((name, null));
