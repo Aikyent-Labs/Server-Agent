@@ -311,6 +311,26 @@ public sealed class TallyHttpGatewayTests
         Assert.Equal(1000, Convert.FromBase64String(result.BodyBase64!).Length);
     }
 
+    /// <summary>What SocketsHttpHandler throws when ConnectTimeout elapses: a cancellation the caller did not ask for.</summary>
+    private sealed class ConnectTimeoutHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromException<HttpResponseMessage>(new TaskCanceledException("connect", new TimeoutException()));
+    }
+
+    [Fact]
+    public async Task ConnectTimeout_IsUnreachable_NotAnUncertainTimeout()
+    {
+        // CI / real servers: Windows retries the SYN to a closed local port until ConnectTimeout - nothing was sent.
+        using var gateway = new TallyHttpGateway(Options.Create(new TallyGatewayOptions()), NullLogger<TallyHttpGateway>.Instance, new ConnectTimeoutHandler());
+
+        var result = await gateway.PostAsync(Request(9000), CancellationToken.None);
+
+        Assert.False(result.Ok);
+        Assert.Equal(TallyErrorCodes.TallyUnreachable, result.Error!.Code);
+        Assert.StartsWith("ConnectTimeout", result.Error.Message);
+    }
+
     [Fact]
     public async Task ClosedPort_IsUnreachable_Fast()
     {

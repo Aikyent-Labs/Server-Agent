@@ -217,6 +217,15 @@ public sealed class TallyHttpGateway : IDisposable
                 BodySha256 = Convert.ToHexStringLower(SHA256.HashData(body))
             };
         }
+        catch (OperationCanceledException) when (!outerToken.IsCancellationRequested && !timeoutToken.IsCancellationRequested)
+        {
+            // Neither our per-call timer nor the caller cancelled: this is SocketsHttpHandler.ConnectTimeout. The TCP
+            // connection never opened (a closed port on Windows retries the SYN instead of refusing at once), so
+            // nothing reached Tally: UNREACHABLE (safe to retry), never the uncertain TALLY_TIMEOUT.
+            _logger.LogDebug("Tally on port {Port} did not accept a connection within the connect timeout.", request.Port);
+            return TallyHttpPostResult.Fail(TallyErrorCodes.TallyUnreachable,
+                $"ConnectTimeout 127.0.0.1:{request.Port} ({Math.Clamp(_options.ConnectTimeoutSeconds, 1, 60)}s)", watch.ElapsedMilliseconds);
+        }
         catch (OperationCanceledException) when (!outerToken.IsCancellationRequested)
         {
             return TallyHttpPostResult.Fail(TallyErrorCodes.TallyTimeout, $"Tally did not answer within {request.TimeoutSec}s on port {request.Port}.", watch.ElapsedMilliseconds);
