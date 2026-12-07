@@ -15,14 +15,14 @@ using Microsoft.Extensions.Options;
 namespace CloudOrc.ControlAgent.Tally;
 
 /// <summary>
-/// Tally Inventory + Change Watcher (plan Phase 2). Every <see cref="TallyOptions.InventoryIntervalSeconds"/> it
+/// Tally Inventory + Change Watcher (plan Phase 2). Every <see cref="TallyGatewayOptions.InventoryIntervalSeconds"/> it
 /// asks every running Tally on this server (discovered listen ports + configured ports) which companies are
 /// loaded and their AlterID high-water marks (AltMstId / AltVchId) - one tiny local HTTP call per instance - and
 /// pushes a TALLY_INVENTORY message to the backend:
 /// <list type="bullet">
 /// <item>STARTUP after every (re)connect (the backend's in-memory view starts from scratch),</item>
 /// <item>CHANGE as soon as anything differs (a company was opened/closed, a voucher or master was saved),</item>
-/// <item>HEARTBEAT every <see cref="TallyOptions.InventoryHeartbeatSeconds"/> while unchanged.</item>
+/// <item>HEARTBEAT every <see cref="TallyGatewayOptions.InventoryHeartbeatSeconds"/> while unchanged.</item>
 /// </list>
 /// The backend then pulls a company only when its data actually changed, instead of polling every company on a
 /// schedule. This scan never competes with real work: it does not queue for a busy Tally port (that instance is
@@ -35,7 +35,7 @@ public sealed class TallyInventoryService : BackgroundService
 
     private readonly TallyPortAllowlist _ports;
     private readonly TallyHttpGateway _gateway;
-    private readonly TallyOptions _options;
+    private readonly TallyGatewayOptions _options;
     private readonly AgentIdentity _identity;
     private readonly OutgoingMessageChannel _outgoing;
     private readonly Func<bool> _isConnected;
@@ -53,7 +53,7 @@ public sealed class TallyInventoryService : BackgroundService
     public TallyInventoryService(
         TallyPortAllowlist ports,
         TallyHttpGateway gateway,
-        IOptions<TallyOptions> options,
+        IOptions<TallyGatewayOptions> options,
         AgentIdentity identity,
         OutgoingMessageChannel outgoing,
         Func<bool> isConnected,
@@ -77,7 +77,7 @@ public sealed class TallyInventoryService : BackgroundService
     public static TallyInventoryService Create(IServiceProvider sp, ControlAgentHealthState health) => new(
         sp.GetRequiredService<TallyPortAllowlist>(),
         sp.GetRequiredService<TallyHttpGateway>(),
-        sp.GetRequiredService<IOptions<TallyOptions>>(),
+        sp.GetRequiredService<IOptions<TallyGatewayOptions>>(),
         sp.GetRequiredService<AgentIdentity>(),
         sp.GetRequiredService<OutgoingMessageChannel>(),
         () => health.Snapshot(TimeSpan.FromSeconds(30)).BackendConnectionState == BackendConnectionState.Connected,

@@ -9,14 +9,15 @@ namespace CloudOrc.Agent.Contracts.Tally;
 /// backend/src/modules/integrationBridge/tally/tally.agentCommand.js and
 /// docs/integration-bridge/AGENT_TYPED_COMMAND_SPEC.md (Cloude_Website repo).
 /// </summary>
-public static class TallyCommandTypes
+public static partial class TallyCommandTypes
 {
     public const string HttpPost = "tally.http.post";
 
-    public static bool IsTally(string? commandType) => commandType is HttpPost;
+    /// <summary>Every tally.* command the agent handles: the gateway (here) + the hosted connector (TallyContracts.cs).</summary>
+    public static bool IsTally(string? commandType) => commandType is HttpPost or Apply or Remove;
 }
 
-public static class TallyCapabilities
+public static partial class TallyCapabilities
 {
     /// <summary>Advertised in HELLO (backend server/agentProtocol.js reads "&lt;command&gt;@&lt;v&gt;").</summary>
     public const string HttpPostV1 = "tally.http.post@1";

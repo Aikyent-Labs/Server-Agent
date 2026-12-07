@@ -17,7 +17,8 @@ public sealed class AgentCapabilitiesProvider : IAgentCapabilitiesProvider
         IOptions<BackupOptions> options,
         BackupPaths paths,
         IOptions<Sync.SyncOptions>? syncOptions = null,
-        IOptions<Tally.TallyOptions>? tallyOptions = null)
+        IOptions<Tally.TallyOptions>? tallyOptions = null,
+        IOptions<Tally.TallyGatewayOptions>? tallyGatewayOptions = null)
     {
         var caps = new List<string>
         {
@@ -64,15 +65,21 @@ public sealed class AgentCapabilitiesProvider : IAgentCapabilitiesProvider
             caps.Add(Agent.Contracts.Sync.SyncCapabilities.SyncV1);
         }
 
-        if (tallyOptions?.Value.Enabled == true)
+        if (tallyGatewayOptions?.Value.Enabled == true)
         {
             // Integration Bridge: typed Tally HTTP (tally.http.post) instead of a PowerShell script per call.
             caps.Add(Agent.Contracts.Tally.TallyCapabilities.HttpPostV1);
             caps.Add(Agent.Contracts.Tally.TallyCapabilities.HttpPostGzipV1);
-            if (tallyOptions.Value.InventoryEnabled)
+            if (tallyGatewayOptions.Value.InventoryEnabled)
             {
                 caps.Add(Agent.Contracts.Tally.TallyCapabilities.InventoryV1);
             }
+        }
+
+        if (tallyOptions?.Value.Enabled == true && OperatingSystem.IsWindows())
+        {
+            // hosted "Connect Tally": tally.subscription.apply/remove run the connector inside this agent
+            caps.Add(Agent.Contracts.Tally.TallyCapabilities.HostedV1);
         }
 
         Capabilities = caps;

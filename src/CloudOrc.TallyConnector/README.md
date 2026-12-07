@@ -47,6 +47,40 @@ To run in a console (testing): `.\CloudOrc.TallyConnector.exe` (Ctrl+C stops it)
 log says `re-activation required`. Run `--activate` with a new code; the running service picks up the new
 credential within a minute (no restart needed). Queued events are kept and sent afterwards.
 
+## CloudOrc hosted servers ("Connect Tally", one connector per subscription)
+
+On a CloudOrc (TSplus) server the customer has no admin rights. A customer can have several subscriptions, on one
+server or on different servers, each with its own workspace folder, Windows users and Tally. On these servers the
+**CloudOrc Server Agent runs this connector itself**, one per subscription, inside its own process: these source files
+are linked into `CloudOrc.ControlAgent` (`Tally/TallyHostManager.cs`, services from `ConnectorServices.cs`). Nothing is
+downloaded and no separate service is installed. The portal (**WhatsApp > Notifications > Connect Tally**) sends the
+signed typed command `tally.subscription.apply` and the agent answers within seconds: activated and running, or the
+reason (activation refused, CloudOrc not reachable, bad parameters). `tally.subscription.remove` stops it. The agent
+advertises `tally.hosted.v1`; `Tally:Enabled=false` in the agent's appsettings switches the module off. Per subscription:
+
+- state `C:\ProgramData\CloudOrc\TallyConnector\s-<sub8>\` (own credential, outbox); the agent keeps the list of its
+  connectors in `C:\ProgramData\CloudOrc\TallyConnector\agent-subscriptions.json` (no secrets) and starts them again
+  after a restart;
+- a free port on that server (9101, 9102, ...) written to the subscription's own `tally.ini` (`Client Server=Both`,
+  `ServerPort`), backup `tally.ini.cloudorc-bak` (restored on Remove). The tally.ini is the recorded Tally install of the
+  subscription, else the first `tally.ini` next to a `tally.exe` in the subscription's folder.
+- Older installs (a separate `CloudOrcTally_<sub8>` Windows service and binaries under
+  `C:\Program Files\CloudOrc\TallyConnector`) are taken over: the agent stops and deletes the old service, keeps the same
+  state folder (same credential and outbox - nothing is sent twice) and deletes the old binaries once no old service is
+  left. The backend maintenance does this by itself once the server's agent advertises `tally.hosted.v1`.
+- Each subscription has its own event settings and its own Tally companies - one Tally can hold several companies and
+  the customer ticks the ones that send. The heartbeat answer carries `companyGuids` (every chosen company; empty =
+  every open company); `companyGuid` is still sent for connectors before 1.1 (the single chosen company, else none -
+  they then read every open company and the backend ignores events of companies not chosen). A subscription that is
+  no longer active gets all events switched off at its next heartbeat; the backend maintenance removes its connector.
+
+`TallyWindowsUsers` (the subscription's Windows users, refreshed by the heartbeat) turns on discovery: each poll the
+connector finds the Tally running in those users' sessions and the port it listens on, so it also works before Tally
+was restarted with its new port. The heartbeat reports `tallyIssue` (`TALLY_NOT_OPEN`, `TALLY_PORT_OFF`,
+`TALLY_PORT_USED_BY_OTHER_USER`, `TALLY_NOT_REACHABLE`), shown in plain words in the portal.
+
+The standalone exe (this project) is for a customer's own computer only (manual install with an activation code).
+
 ## Configuration (`TallyConnector` section)
 
 | Key | Default | Meaning |
@@ -54,7 +88,8 @@ credential within a minute (no restart needed). Queued events are kept and sent 
 | `ApiBaseUrl` | – | CloudOrc API base URL, `https://` required |
 | `DevelopmentAllowInsecureHttp` | `false` | allow `http://` (local testing only) |
 | `ActivationCode` | empty | optional one-time activation code |
-| `TallyHost` / `TallyPort` | `127.0.0.1` / `9000` | Tally HTTP server |
+| `TallyHost` / `TallyPort` | `127.0.0.1` / `9000` | Tally HTTP server (with `TallyWindowsUsers`: preferred port) |
+| `TallyWindowsUsers` | empty | hosted server: customer's Windows users whose Tally is read (port found automatically) |
 | `TallyTimeoutSeconds` | `30` | per Tally request |
 | `PollIntervalSeconds` | `60` | poll interval; the server's `pollSeconds` overrides it (15–3600) |
 | `LookbackDays` | `30` | voucher date window (vouchers dated earlier are not seen) |
@@ -80,7 +115,7 @@ ACL is reduced to SYSTEM + Administrators when running elevated.
 ## How it works
 
 Every poll: Tally company list → `POST /api/v1/wa-connector/heartbeat` (companies, Tally reachable,
-queue depth, version → enabled events, company, poll interval) → for each watched company, vouchers with
+queue depth, version → enabled events, companies, poll interval) → for each watched company, vouchers with
 `AlterID > last seen` (per company + event type) are exported, mapped to events and written to the local
 outbox **before** anything is sent. A separate dispatcher sends them in batches of ≤50 to
 `POST /api/v1/wa-connector/events`, with exponential backoff (5 s → 15 min) while offline and

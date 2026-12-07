@@ -203,8 +203,8 @@ public sealed class TallyPortAllowlistTests
         }
     }
 
-    private static TallyPortAllowlist Allowlist(IListeningPortSource source, TallyOptions? options = null, TimeProvider? time = null) =>
-        new(Options.Create(options ?? new TallyOptions()), source, time ?? new FixedTime(1000), NullLogger<TallyPortAllowlist>.Instance);
+    private static TallyPortAllowlist Allowlist(IListeningPortSource source, TallyGatewayOptions? options = null, TimeProvider? time = null) =>
+        new(Options.Create(options ?? new TallyGatewayOptions()), source, time ?? new FixedTime(1000), NullLogger<TallyPortAllowlist>.Instance);
 
     [Fact]
     public void PortOwnedByTally_IsAllowed_OtherServicesAreNot()
@@ -225,7 +225,7 @@ public sealed class TallyPortAllowlistTests
     [Fact]
     public void ConfiguredPort_IsAllowed_EvenWhenDiscoveryIsOff()
     {
-        var list = Allowlist(new FakePorts(), new TallyOptions { AllowedPorts = [9100], AllowDiscoveredTallyPorts = false });
+        var list = Allowlist(new FakePorts(), new TallyGatewayOptions { AllowedPorts = [9100], AllowDiscoveredTallyPorts = false });
 
         Assert.True(list.IsAllowed(9100));
         Assert.False(list.IsAllowed(9000));
@@ -248,7 +248,7 @@ public sealed class TallyPortAllowlistTests
     [Fact]
     public void BrokenTcpTable_FailsClosed()
     {
-        var list = Allowlist(new ThrowingPorts(), new TallyOptions { AllowedPorts = [9100] });
+        var list = Allowlist(new ThrowingPorts(), new TallyGatewayOptions { AllowedPorts = [9100] });
 
         Assert.False(list.IsAllowed(9000));
         Assert.True(list.IsAllowed(9100));
@@ -275,8 +275,8 @@ public sealed class TallyPortAllowlistTests
 
 public sealed class TallyHttpGatewayTests
 {
-    private static TallyHttpGateway Gateway(TallyOptions? options = null) =>
-        new(Options.Create(options ?? new TallyOptions { ConnectTimeoutSeconds = 2 }), NullLogger<TallyHttpGateway>.Instance);
+    private static TallyHttpGateway Gateway(TallyGatewayOptions? options = null) =>
+        new(Options.Create(options ?? new TallyGatewayOptions { ConnectTimeoutSeconds = 2 }), NullLogger<TallyHttpGateway>.Instance);
 
     private static ValidatedTallyRequest Request(int port, string body = "<ENVELOPE/>", int timeoutSec = 10, int maxResponse = TallyLimits.MaxResponseBytes) =>
         new(port, Encoding.UTF8.GetBytes(body), timeoutSec, maxResponse, TallyContentTypes.Xml, [], Guid.NewGuid().ToString(), 0);
@@ -377,7 +377,7 @@ public sealed class TallyHttpPostHandlerTests
     public async Task Handler_EndToEnd_ValidatesCallsTallyAndReturnsTypedData()
     {
         await using var tally = FakeTally.Start(_ => FakeTally.Ok("<ENVELOPE><COMPANY>Acme</COMPANY></ENVELOPE>"));
-        var options = Options.Create(new TallyOptions { AllowedPorts = [tally.Port], AllowDiscoveredTallyPorts = false });
+        var options = Options.Create(new TallyGatewayOptions { AllowedPorts = [tally.Port], AllowDiscoveredTallyPorts = false });
         using var gateway = new TallyHttpGateway(options, NullLogger<TallyHttpGateway>.Instance);
         var time = new FixedTime(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
         var handler = new TallyHttpPostHandler(
@@ -417,7 +417,7 @@ public sealed class TallyHttpPostHandlerTests
     [Fact]
     public void LargeResult_IsCompactedForTheInbox_SmallIsKept()
     {
-        var options = Options.Create(new TallyOptions { InboxBodyRetainBytes = 100 });
+        var options = Options.Create(new TallyGatewayOptions { InboxBodyRetainBytes = 100 });
         var time = new FixedTime(1);
         using var gateway = new TallyHttpGateway(options, NullLogger<TallyHttpGateway>.Instance);
         var handler = new TallyHttpPostHandler(new TallyRequestValidator(new TallyNonceCache(time)),

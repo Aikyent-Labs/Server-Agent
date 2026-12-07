@@ -14,14 +14,14 @@ namespace CloudOrc.ControlAgent.Tally;
 /// start per call - the old path launched powershell.exe for every request), strict local-only settings
 /// (no proxy, no redirects, no cookies, no credentials), and two levels of admission control:
 /// <list type="bullet">
-/// <item>per port: <see cref="TallyOptions.MaxConcurrentPerPort"/> (Tally answers one request at a time, so a
+/// <item>per port: <see cref="TallyGatewayOptions.MaxConcurrentPerPort"/> (Tally answers one request at a time, so a
 /// second request only queues inside Tally and makes both look slow);</item>
-/// <item>per server: <see cref="TallyOptions.MaxConcurrentTotal"/> (a shared RDS host with many Tally users
+/// <item>per server: <see cref="TallyGatewayOptions.MaxConcurrentTotal"/> (a shared RDS host with many Tally users
 /// is never flooded).</item>
 /// </list>
 /// On top of that a CPU-aware governor (<see cref="ITallyLoadSignal"/>): when the whole machine is above
-/// <see cref="TallyOptions.CpuSoftLimitPercent"/> only half the total slots are used, above
-/// <see cref="TallyOptions.CpuHardLimitPercent"/> only one - the people working in Tally on this server always win
+/// <see cref="TallyGatewayOptions.CpuSoftLimitPercent"/> only half the total slots are used, above
+/// <see cref="TallyGatewayOptions.CpuHardLimitPercent"/> only one - the people working in Tally on this server always win
 /// over background sync. Waiting is bounded by the command's own timeout and reported as TALLY_BUSY (nothing sent).
 /// The response is streamed and capped, so a huge Tally answer can never exhaust memory. All failures become a
 /// typed <see cref="TallyHttpPostResult"/>; nothing throws to the caller.
@@ -30,7 +30,7 @@ public sealed class TallyHttpGateway : IDisposable
 {
     private readonly HttpClient _client;
     private readonly bool _ownsClient;
-    private readonly TallyOptions _options;
+    private readonly TallyGatewayOptions _options;
     private readonly ILogger<TallyHttpGateway> _logger;
     private readonly ConcurrentDictionary<int, SemaphoreSlim> _perPort = new();
     private readonly SemaphoreSlim _total;
@@ -39,7 +39,7 @@ public sealed class TallyHttpGateway : IDisposable
     private readonly ITallyLoadSignal? _load;
     private int _active;
 
-    public TallyHttpGateway(IOptions<TallyOptions> options, ILogger<TallyHttpGateway> logger, HttpMessageHandler? handler = null, ITallyLoadSignal? load = null)
+    public TallyHttpGateway(IOptions<TallyGatewayOptions> options, ILogger<TallyHttpGateway> logger, HttpMessageHandler? handler = null, ITallyLoadSignal? load = null)
     {
         _options = options.Value;
         _logger = logger;
@@ -55,7 +55,7 @@ public sealed class TallyHttpGateway : IDisposable
         };
     }
 
-    public static SocketsHttpHandler CreateHandler(TallyOptions options) => new()
+    public static SocketsHttpHandler CreateHandler(TallyGatewayOptions options) => new()
     {
         UseProxy = false,
         AllowAutoRedirect = false,
@@ -101,6 +101,7 @@ public sealed class TallyHttpGateway : IDisposable
         timeout.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSec));
 
         var portGate = _perPort.GetOrAdd(request.Port, _ => new SemaphoreSlim(_perPortLimit, _perPortLimit));
+        var heldBudget = false;
         var heldTotal = false;
         var heldPort = false;
         try
@@ -111,7 +112,8 @@ public sealed class TallyHttpGateway : IDisposable
             {
                 if (waitForSlot)
                 {
-                    await WaitForCpuBudgetAsync(timeout.Token).ConfigureAwait(false);
+                    await ReserveBudgetAsync(timeout.Token).ConfigureAwait(false);
+                    heldBudget = true;
                     await _total.WaitAsync(timeout.Token).ConfigureAwait(false);
                     heldTotal = true;
                     await portGate.WaitAsync(timeout.Token).ConfigureAwait(false);
@@ -119,7 +121,8 @@ public sealed class TallyHttpGateway : IDisposable
                 }
                 else
                 {
-                    heldTotal = Volatile.Read(ref _active) < EffectiveTotalLimit() && _total.Wait(0);
+                    heldBudget = TryReserveBudget();
+                    heldTotal = heldBudget && _total.Wait(0);
                     heldPort = heldTotal && portGate.Wait(0);
                     if (!heldPort)
                     {
@@ -132,15 +135,7 @@ public sealed class TallyHttpGateway : IDisposable
                 return TallyHttpPostResult.Fail(TallyErrorCodes.Busy, $"Tally port {request.Port} is busy; the request was not sent.", watch.ElapsedMilliseconds);
             }
 
-            Interlocked.Increment(ref _active);
-            try
-            {
-                return await SendAsync(request, watch, timeout.Token, cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                Interlocked.Decrement(ref _active);
-            }
+            return await SendAsync(request, watch, timeout.Token, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -153,15 +148,41 @@ public sealed class TallyHttpGateway : IDisposable
             {
                 _total.Release();
             }
+
+            if (heldBudget)
+            {
+                Interlocked.Decrement(ref _active);
+            }
         }
     }
 
-    /// <summary>Governor: while the machine is hot, wait until fewer calls than the reduced limit are running.</summary>
-    private async Task WaitForCpuBudgetAsync(CancellationToken token)
+    /// <summary>
+    /// Governor: take one of the CPU-dependent slots atomically (check + increment in one CompareExchange, so two
+    /// callers can never both see "one free" and both start). Released in PostAsync's finally.
+    /// </summary>
+    private bool TryReserveBudget()
     {
-        while (Volatile.Read(ref _active) >= EffectiveTotalLimit())
+        while (true)
         {
-            await Task.Delay(100, token).ConfigureAwait(false);
+            var current = Volatile.Read(ref _active);
+            if (current >= EffectiveTotalLimit())
+            {
+                return false;
+            }
+
+            if (Interlocked.CompareExchange(ref _active, current + 1, current) == current)
+            {
+                return true;
+            }
+        }
+    }
+
+    /// <summary>While the machine is hot, wait until a slot of the reduced limit is free (bounded by the token).</summary>
+    private async Task ReserveBudgetAsync(CancellationToken token)
+    {
+        while (!TryReserveBudget())
+        {
+            await Task.Delay(50, token).ConfigureAwait(false);
         }
     }
 

@@ -40,6 +40,9 @@
   <ItemGroup>
     <Compile Include="..\CloudOrc.Agent.Updater\AuthenticodeVerifier.cs" Link="Shared\AuthenticodeVerifier.cs" />
     <Compile Include="..\CloudOrc.Agent.Updater\Abstractions.cs" Link="Shared\UpdaterAbstractions.cs" />
+    <!-- Hosted "Connect Tally": the Tally Connector's own code runs inside the agent, one connector per subscription
+         (Tally/TallyHostManager.cs). Linked, not copied: one code for the agent and the standalone connector exe. -->
+    <Compile Include="..\CloudOrc.TallyConnector\**\*.cs" Exclude="..\CloudOrc.TallyConnector\Program.cs;..\CloudOrc.TallyConnector\bin\**;..\CloudOrc.TallyConnector\obj\**" Link="TallyConnector\%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>

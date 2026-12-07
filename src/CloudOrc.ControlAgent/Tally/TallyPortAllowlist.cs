@@ -34,7 +34,7 @@ public sealed class TallyPortAllowlist
     private IReadOnlyDictionary<int, ListeningPort> _discovered = new Dictionary<int, ListeningPort>();
     private DateTimeOffset _discoveredAt = DateTimeOffset.MinValue;
 
-    public TallyPortAllowlist(IOptions<TallyOptions> options, IListeningPortSource source, TimeProvider time, ILogger<TallyPortAllowlist> logger)
+    public TallyPortAllowlist(IOptions<TallyGatewayOptions> options, IListeningPortSource source, TimeProvider time, ILogger<TallyPortAllowlist> logger)
     {
         var o = options.Value;
         _source = source;

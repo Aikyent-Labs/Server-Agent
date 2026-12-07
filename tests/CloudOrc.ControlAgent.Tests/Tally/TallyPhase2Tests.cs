@@ -107,7 +107,7 @@ public sealed class TallyInventoryServiceTests
 
     private static Rig NewRig(params int[] ports)
     {
-        var options = Options.Create(new TallyOptions { AllowedPorts = ports, AllowDiscoveredTallyPorts = false, ConnectTimeoutSeconds = 2 });
+        var options = Options.Create(new TallyGatewayOptions { AllowedPorts = ports, AllowDiscoveredTallyPorts = false, ConnectTimeoutSeconds = 2 });
         var time = new MutableTime(DateTimeOffset.FromUnixTimeSeconds(1_800_000_000));
         var load = new FakeLoad(10);
         var gateway = new TallyHttpGateway(options, NullLogger<TallyHttpGateway>.Instance, load: load);
@@ -264,7 +264,7 @@ public sealed class TallyGovernorTests
     public void EffectiveLimit_FollowsCpu()
     {
         var load = new FakeLoad(null);
-        using var gateway = new TallyHttpGateway(Options.Create(new TallyOptions { MaxConcurrentTotal = 8 }), NullLogger<TallyHttpGateway>.Instance, load: load);
+        using var gateway = new TallyHttpGateway(Options.Create(new TallyGatewayOptions { MaxConcurrentTotal = 8 }), NullLogger<TallyHttpGateway>.Instance, load: load);
         Assert.Equal(8, gateway.EffectiveTotalLimit());
         Assert.False(gateway.UnderPressure);
         load.Cpu = 50;
@@ -275,7 +275,7 @@ public sealed class TallyGovernorTests
         load.Cpu = 97;
         Assert.Equal(1, gateway.EffectiveTotalLimit());
 
-        using var off = new TallyHttpGateway(Options.Create(new TallyOptions { MaxConcurrentTotal = 8, CpuSoftLimitPercent = 0 }), NullLogger<TallyHttpGateway>.Instance, load: load);
+        using var off = new TallyHttpGateway(Options.Create(new TallyGatewayOptions { MaxConcurrentTotal = 8, CpuSoftLimitPercent = 0 }), NullLogger<TallyHttpGateway>.Instance, load: load);
         Assert.Equal(8, off.EffectiveTotalLimit());
     }
 
@@ -301,7 +301,7 @@ public sealed class TallyGovernorTests
         await using var t2 = FakeTally.Start(Reply);
         await using var t3 = FakeTally.Start(Reply);
         var load = new FakeLoad(99);
-        using var gateway = new TallyHttpGateway(Options.Create(new TallyOptions { MaxConcurrentTotal = 8 }), NullLogger<TallyHttpGateway>.Instance, load: load);
+        using var gateway = new TallyHttpGateway(Options.Create(new TallyGatewayOptions { MaxConcurrentTotal = 8 }), NullLogger<TallyHttpGateway>.Instance, load: load);
 
         var results = await Task.WhenAll(gateway.PostAsync(Request(t1.Port), CancellationToken.None),
             gateway.PostAsync(Request(t2.Port), CancellationToken.None), gateway.PostAsync(Request(t3.Port), CancellationToken.None));
@@ -323,7 +323,7 @@ public sealed class TallyGovernorTests
         await using var tally = FakeTally.Start(_ => FakeTally.Ok("<ENVELOPE/>", 800));
         await using var other = FakeTally.Start(_ => FakeTally.Ok("<ENVELOPE/>"));
         var load = new FakeLoad(99);
-        using var gateway = new TallyHttpGateway(Options.Create(new TallyOptions()), NullLogger<TallyHttpGateway>.Instance, load: load);
+        using var gateway = new TallyHttpGateway(Options.Create(new TallyGatewayOptions()), NullLogger<TallyHttpGateway>.Instance, load: load);
 
         var running = gateway.PostAsync(Request(tally.Port), CancellationToken.None);
         await Task.Delay(150);

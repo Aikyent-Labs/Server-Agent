@@ -36,7 +36,7 @@ public sealed class TallyHttpPostHandler : ITypedCommandHandler, IInboxResultCom
         TallyHttpGateway gateway,
         AgentIdentity identity,
         TimeProvider time,
-        IOptions<TallyOptions> options,
+        IOptions<TallyGatewayOptions> options,
         ILogger<TallyHttpPostHandler> logger)
     {
         _validator = validator;
@@ -50,7 +50,7 @@ public sealed class TallyHttpPostHandler : ITypedCommandHandler, IInboxResultCom
         _inboxBodyRetainBytes = Math.Max(0, options.Value.InboxBodyRetainBytes);
         if (!string.IsNullOrWhiteSpace(options.Value.CommandHmacKey) && _hmacKey is null)
         {
-            logger.LogWarning("Tally:CommandHmacKey is set but unusable (needs >= 32 bytes, base64 or hex); per-request signatures are NOT checked.");
+            logger.LogWarning("TallyGateway:CommandHmacKey is set but unusable (needs >= 32 bytes, base64 or hex); per-request signatures are NOT checked.");
         }
     }
 
