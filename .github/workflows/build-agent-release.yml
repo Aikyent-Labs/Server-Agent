@@ -41,7 +41,15 @@ jobs:
         run: dotnet build CloudOrc.WindowsAgents.sln -c Release --no-restore
 
       - name: dotnet test
-        run: dotnet test CloudOrc.WindowsAgents.sln -c Release --no-build --logger "console;verbosity=normal"
+        shell: pwsh
+        # A failing test's name is also emitted as an error annotation (readable from the run summary / API).
+        run: |
+          dotnet test CloudOrc.WindowsAgents.sln -c Release --no-build --logger "console;verbosity=normal" 2>&1 | Tee-Object -FilePath test-output.txt
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Select-String -Path test-output.txt -Pattern '\[FAIL\]|Assert\.|Expected:|Actual:' | Select-Object -First 40 | ForEach-Object { Write-Host "::error::$($_.Line.Trim())" }
+          }
+          exit $code
 
       # Same version-from-tag parsing as build-installer.yml's "Determine installer
       # version" step, so the plain-ZIP distribution path's binaries report the identical

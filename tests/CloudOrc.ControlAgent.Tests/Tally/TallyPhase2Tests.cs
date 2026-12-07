@@ -201,29 +201,42 @@ public sealed class TallyInventoryServiceTests
     [Fact]
     public async Task BusyPort_KeepsLastKnownCompanies_AsStale_WithoutAChange()
     {
-        var slow = 0;
+        // The "user" request hangs inside fake Tally until the test cancels it: no timing assumptions (slow CI safe).
         await using var tally = FakeTally.Start(req => req.Body.Contains("CloudOrcLoadedCompanies", StringComparison.Ordinal)
             ? FakeTally.Ok(TallyCompanyListParserTests.CompanyList(("Acme", "g-1", 5, 6)))
-            : FakeTally.Ok("<ENVELOPE/>", Volatile.Read(ref slow)));
+            : FakeTally.Hang);
         using var rig = NewRig(tally.Port);
         Assert.NotNull(await rig.Service.RunOnceAsync(CancellationToken.None));
+        Assert.Equal(1, tally.Requests);
 
-        // A user-driven request holds the port.
-        Volatile.Write(ref slow, 1500);
-        var userCall = rig.Gateway.PostAsync(new ValidatedTallyRequest(tally.Port, Encoding.UTF8.GetBytes("<ENVELOPE>user</ENVELOPE>"), 10, 1024,
-            TallyContentTypes.Xml, [], "n", 0), CancellationToken.None);
-        await Task.Delay(200);
+        // A user-driven request holds the port (the gate is taken synchronously inside PostAsync).
+        using var userCts = new CancellationTokenSource();
+        var userCall = rig.Gateway.PostAsync(new ValidatedTallyRequest(tally.Port, Encoding.UTF8.GetBytes("<ENVELOPE>user</ENVELOPE>"), 60, 1024,
+            TallyContentTypes.Xml, [], "n", 0), userCts.Token);
+        for (var i = 0; i < 600 && tally.Requests < 2; i++)
+        {
+            await Task.Delay(50);
+        }
 
-        var requestsBefore = tally.Requests;
+        Assert.Equal(2, tally.Requests);
         Assert.Null(await rig.Service.RunOnceAsync(CancellationToken.None)); // stale data is not a "change"
-        Assert.Equal(requestsBefore, tally.Requests); // the scan did not queue behind the user
+        Assert.Equal(2, tally.Requests); // the scan did not queue behind the user
 
         rig.Time.Now = rig.Time.Now.AddMinutes(6);
         var heartbeat = await rig.Service.RunOnceAsync(CancellationToken.None);
         var instance = Assert.Single(heartbeat!.Instances);
         Assert.True(instance.Stale);
         Assert.Equal(6, Assert.Single(instance.Companies).AltVchId);
-        Assert.True((await userCall).Ok);
+        Assert.Equal(2, tally.Requests);
+
+        userCts.Cancel();
+        try
+        {
+            await userCall;
+        }
+        catch (OperationCanceledException)
+        {
+        }
     }
 
     [Fact]

@@ -104,7 +104,8 @@ public sealed class TallyHostManagerTests : IDisposable
 
     private static async Task WaitFor(Func<bool> condition)
     {
-        for (var i = 0; i < 100 && !condition(); i++)
+        // Up to 30 s (returns as soon as the condition holds): a busy 2-CPU CI runner can be slow.
+        for (var i = 0; i < 600 && !condition(); i++)
         {
             await Task.Delay(50);
         }
