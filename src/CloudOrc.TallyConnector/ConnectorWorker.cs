@@ -5,6 +5,7 @@ using CloudOrc.TallyConnector.Documents;
 using CloudOrc.TallyConnector.Registration;
 using CloudOrc.TallyConnector.State;
 using CloudOrc.TallyConnector.Tally;
+using System.Runtime.InteropServices;
 using Microsoft.Extensions.Options;
 
 namespace CloudOrc.TallyConnector;
@@ -23,17 +24,21 @@ public sealed class ConnectorWorker(
     DetectionService detection,
     PartySyncService partySync,
     PdfAttachmentService pdfs,
+    TallyEndpoint endpoint,
+    TallyPortDiscovery? discovery,
     IOptions<TallyConnectorOptions> options,
     TimeProvider time,
     ILogger<ConnectorWorker> logger) : BackgroundService
 {
     private bool _loggedNotActivated;
     private bool? _lastTallyReachable;
+    private string? _lastIssue;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        logger.LogInformation("CloudOrc Tally Connector {Version} starting (Tally {Host}:{Port}, state {State}).",
-            ConnectorVersion.Current, options.Value.TallyHost, options.Value.TallyPort, options.Value.ResolvedStateDirectory);
+        logger.LogInformation("CloudOrc Tally Connector {Version} starting (Tally {Host}:{Port}, users {Users}, state {State}).",
+            ConnectorVersion.Current, endpoint.Host, endpoint.Port, string.IsNullOrWhiteSpace(options.Value.TallyWindowsUsers) ? "-" : options.Value.TallyWindowsUsers,
+            options.Value.ResolvedStateDirectory);
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -86,22 +91,35 @@ public sealed class ConnectorWorker(
         _loggedNotActivated = false;
         var connectorId = runtime.ConnectorId!;
 
-        // 1. Tally
+        // 1. Tally (hosted server: first find the customer's own Tally and its port)
+        var found = Discover();
         IReadOnlyList<TallyCompany> companies = [];
         var reachable = false;
-        try
+        string? issue = found?.Issue;
+        if (issue is null)
         {
-            companies = await tally.GetCompaniesAsync(ct).ConfigureAwait(false);
-            reachable = true;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or TallyResponseException && !ct.IsCancellationRequested)
-        {
-            if (_lastTallyReachable != false)
+            try
             {
-                logger.LogWarning("Tally is not reachable on {Host}:{Port} ({Error}). Is Tally running with the HTTP server (port) enabled?",
-                    options.Value.TallyHost, options.Value.TallyPort, ex.Message);
+                companies = await tally.GetCompaniesAsync(ct).ConfigureAwait(false);
+                reachable = true;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or TallyResponseException && !ct.IsCancellationRequested)
+            {
+                issue = TallyIssues.NotReachable;
+                if (_lastTallyReachable != false)
+                {
+                    logger.LogWarning("Tally is not reachable on {Host}:{Port} ({Error}). Is Tally running with the HTTP server (port) enabled?",
+                        endpoint.Host, endpoint.Port, ex.Message);
+                }
             }
         }
+
+        if (issue != _lastIssue && issue is not null && issue != TallyIssues.NotReachable)
+        {
+            logger.LogWarning("Tally of {Users}: {Issue}.", CurrentUsersText(), issue);
+        }
+
+        _lastIssue = issue;
 
         if (reachable && _lastTallyReachable != true)
         {
@@ -112,7 +130,8 @@ public sealed class ConnectorWorker(
 
         // 2. Heartbeat (server config); offline → last stored config.
         var hb = await api.HeartbeatAsync(
-            new HeartbeatRequest(companies.Select(c => new CompanyInfo(c.Guid, c.Name)).ToList(), reachable, store.QueueDepth(), ConnectorVersion.Current), ct).ConfigureAwait(false);
+            new HeartbeatRequest(companies.Select(c => new CompanyInfo(c.Guid, c.Name)).ToList(), reachable, store.QueueDepth(), ConnectorVersion.Current,
+                found is null ? null : (found.Port ?? endpoint.Port), issue, found?.User), ct).ConfigureAwait(false);
         if (hb.StatusCode == 401)
         {
             runtime.MarkAuthInvalid();
@@ -141,7 +160,7 @@ public sealed class ConnectorWorker(
         if (reachable && config is not null)
         {
             var enabled = config.EnabledEventTypes();
-            foreach (var company in companies.Where(c => string.IsNullOrWhiteSpace(config.CompanyGuid) || string.Equals(c.Guid, config.CompanyGuid, StringComparison.OrdinalIgnoreCase)))
+            foreach (var company in companies.Where(c => config.WatchesCompany(c.Guid)))
             {
                 try
                 {
@@ -164,6 +183,50 @@ public sealed class ConnectorWorker(
 
         store.EnforceCaps(time.GetUtcNow());
         return delay;
+    }
+
+    /// <summary>The customer's Windows users: the server's list (heartbeat) wins over the local setting.</summary>
+    private IReadOnlyList<string> CurrentUsers()
+    {
+        var fromServer = runtime.LoadServerConfig()?.TallyWindowsUsers;
+        return fromServer is { Count: > 0 }
+            ? fromServer.Select(TallyPortDiscovery.NormalizeUser).Where(u => u.Length > 0).Distinct().ToList()
+            : TallyPortDiscovery.ParseUsers(options.Value.TallyWindowsUsers);
+    }
+
+    private string CurrentUsersText() => string.Join(", ", CurrentUsers());
+
+    /// <summary>null = single-user machine (no discovery): use TallyHost:TallyPort as configured.</summary>
+    private TallyDiscovery? Discover()
+    {
+        if (discovery is null)
+        {
+            return null;
+        }
+
+        var users = CurrentUsers();
+        if (users.Count == 0)
+        {
+            return null;
+        }
+
+        TallyDiscovery result;
+        try
+        {
+            result = discovery.Discover(users, endpoint.ConfiguredPort);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or ExternalException or EntryPointNotFoundException)
+        {
+            logger.LogDebug("Tally discovery failed ({Error}); using port {Port}.", ex.Message, endpoint.Port);
+            return null;
+        }
+
+        if (result.Port is int port && endpoint.UsePort(port))
+        {
+            logger.LogInformation("Tally of {User} found on port {Port}.", result.User, port);
+        }
+
+        return result;
     }
 
     private async Task TryConfiguredActivationAsync(CancellationToken ct)

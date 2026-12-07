@@ -44,23 +44,7 @@ builder.Services.AddSerilog((services, lc) => lc
 builder.Services.Configure<TallyConnectorOptions>(builder.Configuration.GetSection(TallyConnectorOptions.SectionName));
 builder.Services.AddWindowsService(o => o.ServiceName = "CloudOrcTallyConnector");
 
-builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddSingleton(sp => new ConnectorStateDatabase(
-    sp.GetRequiredService<IOptions<TallyConnectorOptions>>().Value.DatabasePath,
-    sp.GetRequiredService<ILoggerFactory>().CreateLogger<ConnectorStateDatabase>()));
-builder.Services.AddSingleton<ConnectorStore>();
-builder.Services.AddSingleton<CredentialStore>();
-builder.Services.AddSingleton<ConnectorRuntime>();
-builder.Services.AddSingleton<ICredentialSource>(sp => sp.GetRequiredService<ConnectorRuntime>());
-builder.Services.AddSingleton<ICloudOrcApi, CloudOrcApiClient>();
-builder.Services.AddSingleton<ITallyTransport, TallyHttpTransport>();
-builder.Services.AddSingleton<ITallyGateway, TallyGateway>();
-builder.Services.AddSingleton<PartyLedgerCache>();
-builder.Services.AddSingleton<DetectionService>();
-builder.Services.AddSingleton<PartySyncService>();
-builder.Services.AddSingleton<PdfAttachmentService>();
-builder.Services.AddSingleton<ActivationService>();
-builder.Services.AddSingleton<OutboxDispatcher>();
+builder.Services.AddTallyConnectorCore();
 
 // `--activate WATC-XXXX-XXXX`: one-shot registration, then exit (0 = activated). Run as Administrator.
 var activateIndex = Array.FindIndex(args, a => a.Equals("--activate", StringComparison.OrdinalIgnoreCase));
@@ -89,8 +73,7 @@ if (activateIndex >= 0)
 }
 
 connectorOptions.ValidatedApiBase(); // fail fast on a missing / insecure API URL
-builder.Services.AddHostedService<ConnectorWorker>();
-builder.Services.AddHostedService<OutboxDispatcherService>();
+builder.Services.AddTallyConnectorWorkers();
 
 var host = builder.Build();
 await host.RunAsync();

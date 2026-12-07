@@ -118,6 +118,10 @@ builder.Services.Configure<ActivationOptions>(builder.Configuration.GetSection(A
 builder.Services.Configure<UpdateOptions>(builder.Configuration.GetSection(UpdateOptions.SectionName));
 builder.Services.Configure<CloudOrc.ControlAgent.Sync.SyncOptions>(builder.Configuration.GetSection(CloudOrc.ControlAgent.Sync.SyncOptions.SectionName));
 builder.Services.Configure<CloudOrc.ControlAgent.FileTransfer.FileFetchOptions>(builder.Configuration.GetSection(CloudOrc.ControlAgent.FileTransfer.FileFetchOptions.SectionName));
+builder.Services.Configure<CloudOrc.ControlAgent.Tally.TallyOptions>(builder.Configuration.GetSection(CloudOrc.ControlAgent.Tally.TallyOptions.SectionName));
+var tallyOptions =
+    builder.Configuration.GetSection(CloudOrc.ControlAgent.Tally.TallyOptions.SectionName).Get<CloudOrc.ControlAgent.Tally.TallyOptions>()
+    ?? new CloudOrc.ControlAgent.Tally.TallyOptions();
 
 var syncOptions =
     builder.Configuration.GetSection(CloudOrc.ControlAgent.Sync.SyncOptions.SectionName).Get<CloudOrc.ControlAgent.Sync.SyncOptions>()
@@ -406,6 +410,16 @@ if (backendOptions.Enabled)
         builder.Services.AddSingleton<ITypedCommandHandler, SyncResumeHandler>();
         builder.Services.AddSingleton<ITypedCommandHandler, SyncRescanHandler>();
         builder.Services.AddSingleton<ITypedCommandHandler, SyncRevokeHandler>();
+    }
+
+    if (tallyOptions.Enabled && OperatingSystem.IsWindows())
+    {
+        // ---- Hosted "Connect Tally": one Tally Connector per subscription, inside this process (no download/service).
+        builder.Services.AddSingleton<CloudOrc.ControlAgent.Tally.ILegacyTallyServices, CloudOrc.ControlAgent.Tally.WindowsLegacyTallyServices>();
+        builder.Services.AddSingleton<CloudOrc.ControlAgent.Tally.TallyHostManager>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudOrc.ControlAgent.Tally.TallyHostManager>());
+        builder.Services.AddSingleton<ITypedCommandHandler, CloudOrc.ControlAgent.Tally.TallyApplyHandler>();
+        builder.Services.AddSingleton<ITypedCommandHandler, CloudOrc.ControlAgent.Tally.TallyRemoveHandler>();
     }
 
     builder.Services.AddHostedService(sp => new BackendConnectionService(

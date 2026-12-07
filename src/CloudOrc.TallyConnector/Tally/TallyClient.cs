@@ -15,12 +15,12 @@ public sealed class TallyHttpTransport : ITallyTransport, IDisposable
 {
     private const int MaxResponseBytes = 64 * 1024 * 1024;
     private readonly HttpClient _http;
-    private readonly Uri _endpoint;
+    private readonly TallyEndpoint _endpoint;
 
-    public TallyHttpTransport(IOptions<TallyConnectorOptions> options)
+    public TallyHttpTransport(IOptions<TallyConnectorOptions> options, TallyEndpoint endpoint)
     {
         var o = options.Value;
-        _endpoint = new UriBuilder(Uri.UriSchemeHttp, string.IsNullOrWhiteSpace(o.TallyHost) ? "127.0.0.1" : o.TallyHost.Trim(), o.TallyPort is > 0 and < 65536 ? o.TallyPort : 9000).Uri;
+        _endpoint = endpoint;
         _http = new HttpClient(new SocketsHttpHandler { UseProxy = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
         {
             Timeout = TimeSpan.FromSeconds(Math.Clamp(o.TallyTimeoutSeconds, 5, 300)),
@@ -31,7 +31,7 @@ public sealed class TallyHttpTransport : ITallyTransport, IDisposable
     public async Task<string> PostAsync(string xml, CancellationToken cancellationToken)
     {
         using var content = new StringContent(xml, Encoding.UTF8, "text/xml");
-        using var response = await _http.PostAsync(_endpoint, content, cancellationToken).ConfigureAwait(false);
+        using var response = await _http.PostAsync(_endpoint.Uri, content, cancellationToken).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
         return Decode(bytes);

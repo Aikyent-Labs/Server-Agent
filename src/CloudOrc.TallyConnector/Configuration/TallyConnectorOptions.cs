@@ -20,6 +20,13 @@ public sealed class TallyConnectorOptions
 
     public int TallyPort { get; set; } = 9000;
 
+    /// <summary>
+    /// Hosted (multi-user) server: comma-separated Windows user names of the customer. When set, the connector
+    /// finds the Tally running in those users' sessions and uses the port it listens on (TallyPort = preferred).
+    /// The server can replace the list via the heartbeat (tallyWindowsUsers). Empty = single-user machine.
+    /// </summary>
+    public string? TallyWindowsUsers { get; set; }
+
     public int TallyTimeoutSeconds { get; set; } = 30;
 
     /// <summary>Default poll interval; the server may override it via the heartbeat response (pollSeconds).</summary>

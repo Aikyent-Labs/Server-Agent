@@ -13,7 +13,7 @@ namespace CloudOrc.ControlAgent.Backup;
 /// </summary>
 public sealed class AgentCapabilitiesProvider : IAgentCapabilitiesProvider
 {
-    public AgentCapabilitiesProvider(IOptions<BackupOptions> options, BackupPaths paths, IOptions<Sync.SyncOptions>? syncOptions = null)
+    public AgentCapabilitiesProvider(IOptions<BackupOptions> options, BackupPaths paths, IOptions<Sync.SyncOptions>? syncOptions = null, IOptions<Tally.TallyOptions>? tallyOptions = null)
     {
         var caps = new List<string>
         {
@@ -58,6 +58,12 @@ public sealed class AgentCapabilitiesProvider : IAgentCapabilitiesProvider
         {
             // AikySpace one-way selective sync (sync.* typed commands + api/v1/sync control plane)
             caps.Add(Agent.Contracts.Sync.SyncCapabilities.SyncV1);
+        }
+
+        if (tallyOptions?.Value.Enabled == true && OperatingSystem.IsWindows())
+        {
+            // hosted "Connect Tally": tally.subscription.apply/remove run the connector inside this agent
+            caps.Add(Agent.Contracts.Tally.TallyCapabilities.HostedV1);
         }
 
         Capabilities = caps;

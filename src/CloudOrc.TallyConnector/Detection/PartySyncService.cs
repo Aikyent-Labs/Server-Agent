@@ -38,8 +38,11 @@ public sealed class PartySyncService(
     {
         var key = $"party_sync:{company.Guid}";
         var now = time.GetUtcNow();
+        var mstKey = $"party_sync_mst:{company.Guid}";
         var last = store.GetValue(key);
-        if (last is not null && DateTimeOffset.TryParse(last, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var lastAt) && now - lastAt < Interval)
+        // A ledger was created / altered in Tally since the last sync (master alter-id moved): sync now, not tomorrow.
+        var mstUnchanged = company.AltMstId is not { } mst || store.GetValue(mstKey) == mst.ToString(CultureInfo.InvariantCulture);
+        if (mstUnchanged && last is not null && DateTimeOffset.TryParse(last, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var lastAt) && now - lastAt < Interval)
         {
             return;
         }
@@ -65,6 +68,10 @@ public sealed class PartySyncService(
         }
 
         store.SetValue(key, ConnectorStateDatabase.Timestamp(now));
+        if (company.AltMstId is { } doneMst)
+        {
+            store.SetValue(mstKey, doneMst.ToString(CultureInfo.InvariantCulture));
+        }
         logger.LogInformation("Party sync for {Company}: {Count} ledger(s), {WithMobile} with a valid mobile.",
             company.Name, parties.Count, parties.Count(p => p.Mobile?.StartsWith('+') == true));
     }
