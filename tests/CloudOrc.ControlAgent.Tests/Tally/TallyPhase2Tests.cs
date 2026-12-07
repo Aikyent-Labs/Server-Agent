@@ -260,11 +260,51 @@ public sealed class TallyGovernorTests
     private static ValidatedTallyRequest Request(int port) =>
         new(port, Encoding.UTF8.GetBytes("<ENVELOPE/>"), 10, 1024, TallyContentTypes.Xml, [], Guid.NewGuid().ToString(), 0);
 
+    /// <summary>
+    /// In-memory Tally: counts how many requests are inside it at once and holds each one with an async delay.
+    /// No sockets, no blocked thread-pool threads - deterministic on a 2-CPU CI runner under full-suite load.
+    /// </summary>
+    private sealed class ConcurrencyHandler(int holdMs) : HttpMessageHandler
+    {
+        private int _active;
+        private int _max;
+        private int _requests;
+
+        public int Max => Volatile.Read(ref _max);
+
+        public int Requests => Volatile.Read(ref _requests);
+
+        public void ResetMax() => Volatile.Write(ref _max, 0);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _requests);
+            var now = Interlocked.Increment(ref _active);
+            int seen;
+            while ((seen = Volatile.Read(ref _max)) < now && Interlocked.CompareExchange(ref _max, now, seen) != seen)
+            {
+            }
+
+            try
+            {
+                await Task.Delay(holdMs, cancellationToken);
+                return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("<ENVELOPE/>") };
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _active);
+            }
+        }
+    }
+
+    private static TallyHttpGateway Gateway(ConcurrencyHandler handler, FakeLoad load, int maxTotal = 8) =>
+        new(Options.Create(new TallyGatewayOptions { MaxConcurrentTotal = maxTotal }), NullLogger<TallyHttpGateway>.Instance, handler, load);
+
     [Fact]
     public void EffectiveLimit_FollowsCpu()
     {
         var load = new FakeLoad(null);
-        using var gateway = new TallyHttpGateway(Options.Create(new TallyGatewayOptions { MaxConcurrentTotal = 8 }), NullLogger<TallyHttpGateway>.Instance, load: load);
+        using var gateway = Gateway(new ConcurrencyHandler(0), load);
         Assert.Equal(8, gateway.EffectiveTotalLimit());
         Assert.False(gateway.UnderPressure);
         load.Cpu = 50;
@@ -275,63 +315,65 @@ public sealed class TallyGovernorTests
         load.Cpu = 97;
         Assert.Equal(1, gateway.EffectiveTotalLimit());
 
-        using var off = new TallyHttpGateway(Options.Create(new TallyGatewayOptions { MaxConcurrentTotal = 8, CpuSoftLimitPercent = 0 }), NullLogger<TallyHttpGateway>.Instance, load: load);
+        using var off = new TallyHttpGateway(Options.Create(new TallyGatewayOptions { MaxConcurrentTotal = 8, CpuSoftLimitPercent = 0 }),
+            NullLogger<TallyHttpGateway>.Instance, new ConcurrencyHandler(0), load);
         Assert.Equal(8, off.EffectiveTotalLimit());
     }
 
     [Fact]
-    public async Task HotMachine_RunsOneCallAtATime_AcrossPorts()
+    public async Task HotMachine_RunsOneCallAtATime_AcrossPorts_CoolMachine_InParallel()
     {
-        var active = 0;
-        var max = 0;
-        FakeTally.Resp Reply(FakeTally.Req _)
-        {
-            var now = Interlocked.Increment(ref active);
-            int seen;
-            while ((seen = Volatile.Read(ref max)) < now && Interlocked.CompareExchange(ref max, now, seen) != seen)
-            {
-            }
-
-            Thread.Sleep(150);
-            Interlocked.Decrement(ref active);
-            return FakeTally.Ok("<ENVELOPE/>");
-        }
-
-        await using var t1 = FakeTally.Start(Reply);
-        await using var t2 = FakeTally.Start(Reply);
-        await using var t3 = FakeTally.Start(Reply);
+        var handler = new ConcurrencyHandler(200);
         var load = new FakeLoad(99);
-        using var gateway = new TallyHttpGateway(Options.Create(new TallyGatewayOptions { MaxConcurrentTotal = 8 }), NullLogger<TallyHttpGateway>.Instance, load: load);
+        using var gateway = Gateway(handler, load);
 
-        var results = await Task.WhenAll(gateway.PostAsync(Request(t1.Port), CancellationToken.None),
-            gateway.PostAsync(Request(t2.Port), CancellationToken.None), gateway.PostAsync(Request(t3.Port), CancellationToken.None));
+        var hot = await Task.WhenAll(Enumerable.Range(0, 4).Select(i => gateway.PostAsync(Request(9000 + i), CancellationToken.None)));
+        Assert.All(hot, r => Assert.True(r.Ok, r.Error?.Message));
+        Assert.Equal(1, handler.Max);
+        Assert.Equal(0, gateway.InFlight);
 
-        Assert.All(results, r => Assert.True(r.Ok));
-        Assert.Equal(1, Volatile.Read(ref max));
+        // Soft limit: half of 8.
+        load.Cpu = 88;
+        handler.ResetMax();
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(i => gateway.PostAsync(Request(9100 + i), CancellationToken.None)));
+        Assert.InRange(handler.Max, 2, 4);
 
-        // Cool machine: the same three ports run in parallel.
+        // Cool machine: four ports run together.
         load.Cpu = 10;
-        Volatile.Write(ref max, 0);
-        await Task.WhenAll(gateway.PostAsync(Request(t1.Port), CancellationToken.None),
-            gateway.PostAsync(Request(t2.Port), CancellationToken.None), gateway.PostAsync(Request(t3.Port), CancellationToken.None));
-        Assert.True(Volatile.Read(ref max) > 1);
+        handler.ResetMax();
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(i => gateway.PostAsync(Request(9200 + i), CancellationToken.None)));
+        Assert.True(handler.Max > 1, $"max {handler.Max}");
+        Assert.Equal(0, gateway.InFlight);
     }
 
     [Fact]
     public async Task BackgroundCall_DoesNotWait_WhenTheServerIsAtItsLimit()
     {
-        await using var tally = FakeTally.Start(_ => FakeTally.Ok("<ENVELOPE/>", 800));
-        await using var other = FakeTally.Start(_ => FakeTally.Ok("<ENVELOPE/>"));
+        var handler = new ConcurrencyHandler(5000);
         var load = new FakeLoad(99);
-        using var gateway = new TallyHttpGateway(Options.Create(new TallyGatewayOptions()), NullLogger<TallyHttpGateway>.Instance, load: load);
+        using var gateway = Gateway(handler, load);
+        using var cts = new CancellationTokenSource();
 
-        var running = gateway.PostAsync(Request(tally.Port), CancellationToken.None);
-        await Task.Delay(150);
-        var background = await gateway.PostAsync(Request(other.Port), CancellationToken.None, waitForSlot: false);
+        var running = gateway.PostAsync(Request(9000), cts.Token);
+        while (gateway.InFlight == 0)
+        {
+            await Task.Delay(10);
+        }
 
+        var background = await gateway.PostAsync(Request(9001), CancellationToken.None, waitForSlot: false);
         Assert.Equal(TallyErrorCodes.Busy, background.Error?.Code);
-        Assert.Equal(0, other.Requests);
-        Assert.True((await running).Ok);
+        Assert.Equal(1, handler.Requests); // the background request was never sent
+
+        cts.Cancel(); // agent shutdown: the held call ends, its slot is released
+        try
+        {
+            await running;
+        }
+        catch (OperationCanceledException)
+        {
+        }
+
+        Assert.Equal(0, gateway.InFlight);
     }
 }
 
