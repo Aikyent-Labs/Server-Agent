@@ -73,6 +73,18 @@ if (args.Length > 0 && string.Equals(args[0], "set-activation", StringComparison
     return ActivationSettingsFile.RunCommandLine(args, setOptions.DataDirectory);
 }
 
+// `set-profile Server|TallyLocal` / `get-profile`: written by CloudOrcTallySetup.exe (see AgentProfiles).
+if (args.Length > 0 && (string.Equals(args[0], "set-profile", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(args[0], "get-profile", StringComparison.OrdinalIgnoreCase)))
+{
+    var profileConfiguration = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+        .SetBasePath(AppContext.BaseDirectory)
+        .AddJsonFile("appsettings.json", optional: true)
+        .Build();
+    var profileOptions = profileConfiguration.GetSection(ControlAgentOptions.SectionName).Get<ControlAgentOptions>() ?? new ControlAgentOptions();
+    return AgentProfiles.RunCommandLine(args, profileOptions.DataDirectory);
+}
+
 // `workspace fallback ...`: local fallback switch for a server administrator (CloudOrc panel off /
 // Alt+Tab back to Windows / TSPlus panel kept). Works without enrollment or internet.
 if (args.Length > 0 && string.Equals(args[0], "workspace", StringComparison.OrdinalIgnoreCase))
@@ -109,7 +121,14 @@ var builder = Host.CreateApplicationBuilder(args);
 {
     var bootstrapOptions = builder.Configuration.GetSection(ControlAgentOptions.SectionName).Get<ControlAgentOptions>() ?? new ControlAgentOptions();
     builder.Configuration.AddJsonFile(ActivationSettingsFile.PathFor(bootstrapOptions.DataDirectory), optional: true, reloadOnChange: false);
+    builder.Configuration.AddJsonFile(AgentProfiles.PathFor(bootstrapOptions.DataDirectory), optional: true, reloadOnChange: false);
+    // Tally-only agent on a customer PC: forced last, so nothing can switch the server features back on.
+    if (AgentProfiles.IsTallyLocal(builder.Configuration[AgentProfiles.ConfigKey]))
+    {
+        builder.Configuration.AddInMemoryCollection(AgentProfiles.TallyLocalOverrides());
+    }
 }
+var isTallyLocal = AgentProfiles.IsTallyLocal(builder.Configuration[AgentProfiles.ConfigKey]);
 
 builder.Services.Configure<ControlAgentOptions>(builder.Configuration.GetSection(ControlAgentOptions.SectionName));
 builder.Services.Configure<AgentIdentityOptions>(builder.Configuration.GetSection(AgentIdentityOptions.SectionName));
@@ -257,7 +276,10 @@ builder.Services.AddSingleton<ActivationService>();
 builder.Services.AddHostedService<AgentStatusPipeServer>();
 // Remote Workspace floating panel (handoff v1.2 §47): per-user WorkspaceUI talks to this pipe.
 builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.WorkspaceHeartbeats>();
-builder.Services.AddHostedService<CloudOrc.ControlAgent.Workspace.WorkspacePipeServer>();
+if (!isTallyLocal)
+{
+    builder.Services.AddHostedService<CloudOrc.ControlAgent.Workspace.WorkspacePipeServer>();
+}
 builder.Services.AddSingleton<ICommandQueue, InMemoryCommandQueue>();
 builder.Services.AddSingleton<IPowerShellExecutor, PowerShellCommandExecutor>();
 builder.Services.AddSingleton<IRdpOsBuildDetector, WindowsRdpOsBuildDetector>();
@@ -293,38 +315,42 @@ if (backendOptions.Enabled)
     builder.Services.AddHostedService(sp => sp.GetRequiredService<CertificateRotationService>());
     builder.Services.AddSingleton<ITypedCommandHandler, CertificateRenewHandler>();
 
-    // ---- Remote Workspace: short-lived WorkspaceUI token + per-session panel health.
-    builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.IWorkspaceTokenIssuer, CloudOrc.ControlAgent.Workspace.BackendWorkspaceTokenIssuer>();
-    builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.WorkspaceTokenBroker>();
-    builder.Services.AddHostedService<CloudOrc.ControlAgent.Workspace.WorkspaceHealthReporter>();
-    // Secure-Access Broker for the native Credential Provider (handoff §29–30). Offline grace is off by default.
-    builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.ISecureAccessDecisionSource, CloudOrc.ControlAgent.Workspace.BackendSecureAccessDecisionSource>();
-    builder.Services.AddSingleton(sp => new CloudOrc.ControlAgent.Workspace.SecureAccessBroker(
-        sp.GetRequiredService<CloudOrc.ControlAgent.Workspace.ISecureAccessDecisionSource>(),
-        sp.GetRequiredService<TimeProvider>(),
-        sp.GetRequiredService<ILogger<CloudOrc.ControlAgent.Workspace.SecureAccessBroker>>())
+    // Remote Workspace / Secure Access / TSPlus fallback: CloudOrc servers only, never on a customer's Tally PC.
+    if (!isTallyLocal)
     {
-        OfflineGrace = TimeSpan.FromMinutes(Math.Max(0, builder.Configuration.GetValue<int>("Workspace:SecureAccessOfflineGraceMinutes")))
-    });
-    if (OperatingSystem.IsWindows())
-    {
-        builder.Services.AddHostedService<CloudOrc.ControlAgent.Workspace.SecureAccessPipeServer>();
-        // Readiness evidence (TSPlus, remote-session listener, firewall, network) — observation only.
-        builder.Services.AddHostedService<CloudOrc.ControlAgent.Workspace.EndpointHealthReporter>();
-        // Session feed for the 2FA sign-in gate: pushed on change instead of being polled remotely.
-        builder.Services.AddHostedService<CloudOrc.ControlAgent.Workspace.SessionFeedReporter>();
-    }
+        // ---- Remote Workspace: short-lived WorkspaceUI token + per-session panel health.
+        builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.IWorkspaceTokenIssuer, CloudOrc.ControlAgent.Workspace.BackendWorkspaceTokenIssuer>();
+        builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.WorkspaceTokenBroker>();
+        builder.Services.AddHostedService<CloudOrc.ControlAgent.Workspace.WorkspaceHealthReporter>();
+        // Secure-Access Broker for the native Credential Provider (handoff §29–30). Offline grace is off by default.
+        builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.ISecureAccessDecisionSource, CloudOrc.ControlAgent.Workspace.BackendSecureAccessDecisionSource>();
+        builder.Services.AddSingleton(sp => new CloudOrc.ControlAgent.Workspace.SecureAccessBroker(
+            sp.GetRequiredService<CloudOrc.ControlAgent.Workspace.ISecureAccessDecisionSource>(),
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<ILogger<CloudOrc.ControlAgent.Workspace.SecureAccessBroker>>())
+        {
+            OfflineGrace = TimeSpan.FromMinutes(Math.Max(0, builder.Configuration.GetValue<int>("Workspace:SecureAccessOfflineGraceMinutes")))
+        });
+        if (OperatingSystem.IsWindows())
+        {
+            builder.Services.AddHostedService<CloudOrc.ControlAgent.Workspace.SecureAccessPipeServer>();
+            // Readiness evidence (TSPlus, remote-session listener, firewall, network) — observation only.
+            builder.Services.AddHostedService<CloudOrc.ControlAgent.Workspace.EndpointHealthReporter>();
+            // Session feed for the 2FA sign-in gate: pushed on change instead of being polled remotely.
+            builder.Services.AddHostedService<CloudOrc.ControlAgent.Workspace.SessionFeedReporter>();
+        }
 
-    builder.Services.AddSingleton<ITypedCommandHandler, CloudOrc.ControlAgent.Workspace.WorkspaceUiRestartHandler>();
-    builder.Services.AddSingleton<ITypedCommandHandler, CloudOrc.ControlAgent.Workspace.WorkspacePolicyRefreshHandler>();
-    // Fallback switches (CloudOrc team kill switch -> fallback-team.json, desired-state sync) + Watch supervision.
-    builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.WorkspaceFallbackSync>();
-    builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudOrc.ControlAgent.Workspace.WorkspaceFallbackSync>());
-    builder.Services.AddSingleton<ITypedCommandHandler, CloudOrc.ControlAgent.Workspace.WorkspaceFallbackSyncHandler>();
-    if (OperatingSystem.IsWindows())
-    {
-        builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.WatchdogGuard>();
-        builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudOrc.ControlAgent.Workspace.WatchdogGuard>());
+        builder.Services.AddSingleton<ITypedCommandHandler, CloudOrc.ControlAgent.Workspace.WorkspaceUiRestartHandler>();
+        builder.Services.AddSingleton<ITypedCommandHandler, CloudOrc.ControlAgent.Workspace.WorkspacePolicyRefreshHandler>();
+        // Fallback switches (CloudOrc team kill switch -> fallback-team.json, desired-state sync) + Watch supervision.
+        builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.WorkspaceFallbackSync>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudOrc.ControlAgent.Workspace.WorkspaceFallbackSync>());
+        builder.Services.AddSingleton<ITypedCommandHandler, CloudOrc.ControlAgent.Workspace.WorkspaceFallbackSyncHandler>();
+        if (OperatingSystem.IsWindows())
+        {
+            builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.WatchdogGuard>();
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudOrc.ControlAgent.Workspace.WatchdogGuard>());
+        }
     }
 
     // ---- Durable outbox delivery (§11 at-least-once) + updater result reporting (§13).
@@ -347,12 +373,15 @@ if (backendOptions.Enabled)
     builder.Services.AddSingleton<ITypedCommandRouter>(sp => sp.GetRequiredService<TypedCommandDispatcher>());
     builder.Services.AddSingleton<ITypedCommandHandler, AgentUpdateHandler>();
     builder.Services.AddSingleton<ITypedCommandHandler, CredentialRenewHandler>();
-    builder.Services.AddSingleton<ITypedCommandHandler, BackupAgentInstallHandler>();
-    // file.fetch: fast parallel, resumable download of Explorer uploads onto this server
-    builder.Services.AddSingleton<ITypedCommandHandler>(sp => new CloudOrc.ControlAgent.FileTransfer.FileFetchHandler(
-        sp.GetRequiredService<IOptions<CloudOrc.ControlAgent.FileTransfer.FileFetchOptions>>(),
-        sp.GetRequiredService<IOptions<BackendConnectionOptions>>(),
-        sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CloudOrc.ControlAgent.FileTransfer.FileFetchHandler>>()));
+    if (!isTallyLocal)
+    {
+        // Server-only typed commands: install the separate Backup Agent; file.fetch (Explorer uploads onto this server).
+        builder.Services.AddSingleton<ITypedCommandHandler, BackupAgentInstallHandler>();
+        builder.Services.AddSingleton<ITypedCommandHandler>(sp => new CloudOrc.ControlAgent.FileTransfer.FileFetchHandler(
+            sp.GetRequiredService<IOptions<CloudOrc.ControlAgent.FileTransfer.FileFetchOptions>>(),
+            sp.GetRequiredService<IOptions<BackendConnectionOptions>>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CloudOrc.ControlAgent.FileTransfer.FileFetchHandler>>()));
+    }
 
     // tally.http.post (Integration Bridge): one bounded HTTP call to Tally on 127.0.0.1 instead of a PowerShell
     // script per call. Advertised in HELLO only when enabled (AgentCapabilitiesProvider).

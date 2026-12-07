@@ -82,6 +82,12 @@ public static class AgentCapabilities
 
     /// <summary>Backup on this server is done by the separate CloudOrc Backup Agent, not by this agent.</summary>
     public const string BackupDelegatedV1 = "backup.delegated.v1";
+
+    /// <summary>
+    /// "CloudOrc Tally Agent" on a customer's own PC (profile TallyLocal): only typed Tally commands, no PowerShell,
+    /// no backup / workspace / file transfer. The backend must treat this endpoint as a Tally source, never a server.
+    /// </summary>
+    public const string TallyLocalProfileV1 = "profile.tally-local.v1";
 }
 
 /// <summary>Version of every backup event/command schema produced by this agent build.</summary>

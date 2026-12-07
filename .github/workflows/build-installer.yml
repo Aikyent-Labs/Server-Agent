@@ -116,11 +116,14 @@ jobs:
           }
           Write-Host "Inno Setup compiler found at $env:ISCC_PATH"
 
-      - name: Build CloudOrcAgentSetup.exe
+      - name: Build CloudOrcAgentSetup.exe and CloudOrcTallySetup.exe
         shell: pwsh
+        # Same script twice: the server agent, and (/DTallyEdition) the CloudOrc Tally Agent for a customer's own PC.
         run: |
           & $env:ISCC_PATH "/DMyAppVersion=${{ steps.version.outputs.version }}" installer\CloudOrcAgentSetup.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC compile failed with exit code $LASTEXITCODE" }
+          & $env:ISCC_PATH "/DTallyEdition" "/DMyAppVersion=${{ steps.version.outputs.version }}" installer\CloudOrcAgentSetup.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC compile (Tally edition) failed with exit code $LASTEXITCODE" }
 
       - name: Sign installer
         shell: pwsh
@@ -130,23 +133,28 @@ jobs:
           CODE_SIGNING_TIMESTAMP_URL: ${{ secrets.CODE_SIGNING_TIMESTAMP_URL }}
         run: |
           $required = "${{ vars.REQUIRE_CODE_SIGNING }}" -eq "true"
-          ./scripts/sign-artifacts.ps1 -Path installer\Output\CloudOrcAgentSetup.exe -Required:$required
+          foreach ($exe in @("installer\Output\CloudOrcAgentSetup.exe", "installer\Output\CloudOrcTallySetup.exe")) {
+            ./scripts/sign-artifacts.ps1 -Path $exe -Required:$required
+          }
 
       - name: Verify installer output
         shell: pwsh
         run: |
-          $exe = "installer\Output\CloudOrcAgentSetup.exe"
-          if (-not (Test-Path $exe)) { throw "Missing $exe" }
-          if ((Get-Item $exe).Length -le 0) { throw "$exe is empty" }
-          Write-Host "Installer verified: $exe ($([math]::Round((Get-Item $exe).Length / 1MB, 1)) MB)"
+          foreach ($exe in @("installer\Output\CloudOrcAgentSetup.exe", "installer\Output\CloudOrcTallySetup.exe")) {
+            if (-not (Test-Path $exe)) { throw "Missing $exe" }
+            if ((Get-Item $exe).Length -le 0) { throw "$exe is empty" }
+            Write-Host "Installer verified: $exe ($([math]::Round((Get-Item $exe).Length / 1MB, 1)) MB)"
+          }
 
       - name: Generate SHA256 checksum
         shell: pwsh
         run: |
-          $exe = "installer\Output\CloudOrcAgentSetup.exe"
-          $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLowerInvariant()
-          "$hash  CloudOrcAgentSetup.exe" | Set-Content -Path "installer\Output\CloudOrcAgentSetup.exe.sha256" -NoNewline -Encoding ascii
-          Write-Host "SHA256: $hash"
+          foreach ($name in @("CloudOrcAgentSetup.exe", "CloudOrcTallySetup.exe")) {
+            $exe = "installer\Output\$name"
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLowerInvariant()
+            "$hash  $name" | Set-Content -Path "$exe.sha256" -NoNewline -Encoding ascii
+            Write-Host "SHA256 ${name}: $hash"
+          }
 
       # Uploaded on every run (including plain pushes/PRs to main) purely as a
       # downloadable CI artifact for inspection/testing - this is NOT a GitHub Release.
@@ -157,6 +165,8 @@ jobs:
           path: |
             installer\Output\CloudOrcAgentSetup.exe
             installer\Output\CloudOrcAgentSetup.exe.sha256
+            installer\Output\CloudOrcTallySetup.exe
+            installer\Output\CloudOrcTallySetup.exe.sha256
           retention-days: 14
 
   release:
@@ -186,7 +196,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "${{ github.ref_name }}"
-          $assets = @("installer-output/CloudOrcAgentSetup.exe", "installer-output/CloudOrcAgentSetup.exe.sha256")
+          $assets = @("installer-output/CloudOrcAgentSetup.exe", "installer-output/CloudOrcAgentSetup.exe.sha256",
+                      "installer-output/CloudOrcTallySetup.exe", "installer-output/CloudOrcTallySetup.exe.sha256")
 
           gh release view $tag --repo "${{ github.repository }}" 2>$null
           $alreadyExists = ($LASTEXITCODE -eq 0)

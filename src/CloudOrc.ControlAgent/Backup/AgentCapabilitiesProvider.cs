@@ -18,30 +18,40 @@ public sealed class AgentCapabilitiesProvider : IAgentCapabilitiesProvider
         BackupPaths paths,
         IOptions<Sync.SyncOptions>? syncOptions = null,
         IOptions<Tally.TallyOptions>? tallyOptions = null,
-        IOptions<Tally.TallyGatewayOptions>? tallyGatewayOptions = null)
+        IOptions<Tally.TallyGatewayOptions>? tallyGatewayOptions = null,
+        IOptions<ControlAgentOptions>? controlAgentOptions = null)
     {
+        // CloudOrc Tally Agent on a customer PC: no server features are registered (Program.cs), so none are advertised.
+        var tallyLocal = AgentProfiles.IsTallyLocal(controlAgentOptions?.Value.Profile);
         var caps = new List<string>
         {
             AgentCapabilities.DurableEventsV1,
             AgentCapabilities.ActivationCodeV1,
-            AgentCapabilities.SessionRenewV1,
-            AgentCapabilities.WorkspaceUiV1,
-            AgentCapabilities.WorkspaceFallbackV1,
-            // fast parallel, resumable file transfer for Explorer uploads (FileTransfer/FileFetchHandler)
-            Agent.Contracts.FileTransfer.FileTransferCapabilities.FetchV1
+            AgentCapabilities.SessionRenewV1
         };
+        if (tallyLocal)
+        {
+            caps.Add(AgentCapabilities.TallyLocalProfileV1);
+        }
+        else
+        {
+            caps.Add(AgentCapabilities.WorkspaceUiV1);
+            caps.Add(AgentCapabilities.WorkspaceFallbackV1);
+            // fast parallel, resumable file transfer for Explorer uploads (FileTransfer/FileFetchHandler)
+            caps.Add(Agent.Contracts.FileTransfer.FileTransferCapabilities.FetchV1);
+        }
 
         if (Directory.Exists(paths.UpdaterDirectory))
         {
             caps.Add(AgentCapabilities.SignedUpdateV1);
         }
 
-        if (OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows() && !tallyLocal)
         {
             caps.Add(AgentCapabilities.BackupAgentInstallV1);
         }
 
-        if (BackupAgentPresence.IsInstalled())
+        if (BackupAgentPresence.IsInstalled() && !tallyLocal)
         {
             caps.Add(AgentCapabilities.BackupDelegatedV1);
         }

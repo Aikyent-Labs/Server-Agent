@@ -34,6 +34,16 @@
 ;                                 CheckDowngradeProtection below. Never required for a
 ;                                 same-or-newer version, i.e. a normal upgrade.
 ;
+;
+; Tally edition (/DTallyEdition): builds CloudOrcTallySetup.exe = "CloudOrc Tally Agent" for a customer's own PC
+; where Tally runs. Same binaries, same services, but the agent is locked to profile TallyLocal
+; (ProgramData\CloudOrc\ControlAgent\profile.json): only the typed Tally gateway + inventory watcher run - no
+; PowerShell, no backup, no Remote Workspace. Activate with --code (or from the tray). Refuses to install over an
+; existing CloudOrc SERVER agent (that one already serves Tally on its server). Optional /DDefaultApiBase=https://...
+; bakes the control-plane address in, so a double-click install only needs the activation code in the tray.
+;   "<path-to-ISCC.exe>" /DTallyEdition /DMyAppVersion=1.0.0 installer\CloudOrcAgentSetup.iss
+; Exit code 40 = this PC already runs the CloudOrc Server Agent.
+;
 ; Exit codes (checkable from a calling script): 0 = success. 2 = invalid arguments.
 ; 10 = Control Agent service did not reach Running. 11 = Watchdog Agent service did not
 ; reach Running. 20 = enrollment failed. 30 = downgrade blocked (installed version is
@@ -69,7 +79,16 @@
   #define WorkspaceUiSourceDir "..\dist\CloudOrcAgents-win-x64\WorkspaceUI"
 #endif
 
-#define MyAppName "CloudOrc Agent"
+#ifdef TallyEdition
+  #define MyAppName "CloudOrc Tally Agent"
+  #define MyOutputBaseFilename "CloudOrcTallySetup"
+#else
+  #define MyAppName "CloudOrc Agent"
+  #define MyOutputBaseFilename "CloudOrcAgentSetup"
+#endif
+#ifndef DefaultApiBase
+  #define DefaultApiBase ""
+#endif
 #define MyAppPublisher "CloudOrc"
 #define ControlAgentServiceName "CloudOrcControlAgent"
 #define WatchdogServiceName "CloudOrcWatchdogAgent"
@@ -100,7 +119,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 Compression=lzma2/max
 SolidCompression=yes
 OutputDir=Output
-OutputBaseFilename=CloudOrcAgentSetup
+OutputBaseFilename={#MyOutputBaseFilename}
 UninstallDisplayIcon={app}\ControlAgent\CloudOrc.ControlAgent.exe
 UninstallDisplayName={#MyAppName}
 WizardStyle=modern
@@ -111,6 +130,12 @@ WizardStyle=modern
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Components]
+#ifdef TallyEdition
+; Customer PC: agent + watchdog + status icon (where the code is entered); no backup worker, no workspace panel.
+Name: "controlagent"; Description: "CloudOrc Tally Agent service (connects your Tally to CloudOrc)"; Types: full custom; Flags: fixed
+Name: "watchdogagent"; Description: "CloudOrc Watchdog (keeps the agent running)"; Types: full custom; Flags: fixed
+Name: "tray"; Description: "CloudOrc status icon (activation and Tally status)"; Types: full custom
+#else
 Name: "controlagent"; Description: "CloudOrc Control Agent (incl. backup worker, engines and signed updater)"; Types: full custom
 Name: "watchdogagent"; Description: "CloudOrc Watchdog Agent"; Types: full custom
 ; Optional desktop status icon (CO-DEV-BKP-001 section 4). Off by default: headless servers
@@ -119,6 +144,7 @@ Name: "tray"; Description: "CloudOrc status icon for signed-in users (optional)"
 ; Remote Workspace floating panel (handoff v1.2). Off by default; enabled per pilot server.
 ; The Watchdog supervises it per user session (restart with backoff, crash-loop breaker).
 Name: "workspace"; Description: "CloudOrc Remote Workspace panel for signed-in users (pilot)"; Types: custom
+#endif
 
 [Types]
 Name: "full"; Description: "Full installation (Control Agent + Watchdog Agent)"
@@ -130,11 +156,15 @@ Source: "{#WatchdogAgentSourceDir}\*"; DestDir: "{app}\WatchdogAgent"; Flags: ig
 ; Isolated backup worker + pinned engine binaries (kopia/restic/rclone + engines.manifest.json
 ; with their SHA-256). Engines are optional in a dev build: without them the agent simply does
 ; not advertise the backup capability.
+#ifndef TallyEdition
 Source: "{#BackupWorkerSourceDir}\*"; DestDir: "{app}\BackupWorker"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: controlagent
 Source: "{#EnginesSourceDir}\*"; DestDir: "{app}\Engines"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: controlagent
+#endif
 Source: "{#UpdaterSourceDir}\*"; DestDir: "{app}\Updater"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: controlagent
 Source: "{#TraySourceDir}\*"; DestDir: "{app}\Tray"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: tray
+#ifndef TallyEdition
 Source: "{#WorkspaceUiSourceDir}\*"; DestDir: "{app}\WorkspaceUI"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Components: workspace
+#endif
 
 ; Installs the shared .NET 10 runtime once (run from PrepareToInstall, never copied to {app}).
 Source: "{#EnsureRuntimeScript}"; Flags: dontcopy
@@ -167,7 +197,9 @@ Type: files; Name: "{app}\WorkspaceUI\coreclr.dll"
 [Registry]
 ; Start the status icon for every user who signs in (only when the tray component is chosen).
 ; Start the Remote Workspace panel for every user who signs in (Watchdog restarts it if it crashes).
+#ifndef TallyEdition
 Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CloudOrcWorkspaceUI"; ValueData: """{app}\WorkspaceUI\CloudOrc.WorkspaceUI.exe"""; Flags: uninsdeletevalue; Components: workspace
+#endif
 Root: HKLM; Subkey: "SOFTWARE\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CloudOrcAgentTray"; ValueData: """{app}\Tray\CloudOrc.Agent.Tray.exe"""; Flags: uninsdeletevalue; Components: tray
 ; cloudorc://activate?code=... deep links from the portal (section 4 "approves deep link"). The
 ; tray always asks the user to approve before activating.
@@ -411,10 +443,38 @@ begin
     'Re-run with --force-downgrade to override.', 30);
 end;
 
+#ifdef TallyEdition
+// The Tally Agent locks the agent to profile TallyLocal. On a machine that already runs the CloudOrc SERVER agent
+// (no profile.json, or profile Server) that would switch off provisioning, backup and Remote Workspace - refuse.
+// A machine already holding the Tally Agent (profile TallyLocal) is a normal upgrade/repair.
+function IsExistingServerAgent(): Boolean;
+var
+  ProfileFile: String;
+  Content: AnsiString;
+begin
+  Result := False;
+  if not FileExists(ExpandConstant('{autopf}\CloudOrc\Agents\ControlAgent\CloudOrc.ControlAgent.exe')) then
+    exit;
+  ProfileFile := ExpandConstant('{commonappdata}\CloudOrc\ControlAgent\profile.json');
+  if FileExists(ProfileFile) and LoadStringFromFile(ProfileFile, Content) and (Pos('TallyLocal', String(Content)) > 0) then
+    exit;
+  Result := True;
+end;
+#endif
+
 function InitializeSetup(): Boolean;
 begin
   Result := True;
   PrintVersionAndExitIfRequested();
+#ifdef TallyEdition
+  if IsExistingServerAgent() then
+  begin
+    if not WizardSilent() then
+      MsgBox('This computer already runs the CloudOrc Server Agent, which already connects Tally on this machine. ' +
+        'The CloudOrc Tally Agent is only for your own office PC.', mbError, MB_OK);
+    ExitProcess(40);
+  end;
+#endif
   CheckDowngradeProtection();
 end;
 
@@ -589,6 +649,15 @@ begin
   Result := Exec(ControlAgentExe, Args, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
 end;
 
+#ifdef TallyEdition
+function RunSetProfileTallyLocal(ControlAgentExe: String): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(ControlAgentExe, 'set-profile TallyLocal', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+end;
+#endif
+
 function RunCodeEnrollment(ControlAgentExe, Code: String): Boolean;
 var
   ResultCode: Integer;
@@ -700,7 +769,15 @@ begin
       // created/started so a failed enrollment never leaves a service running with no
       // valid backend configuration - and never partially consumes/wastes the token
       // (EnrollmentCommandLine only persists state after the backend confirms success).
+#ifdef TallyEdition
+      // Lock to the Tally-only profile BEFORE activation and before the service first starts.
+      if not RunSetProfileTallyLocal(controlAgentExe) then
+        FailInstall('Could not set up the CloudOrc Tally Agent (set-profile failed). See C:\ProgramData\CloudOrc\ControlAgent\logs\.', 20);
+      // A customer PC is activated with a code, never with a server enrollment token.
+      token := '';
+#else
       token := GetTokenParam();
+#endif
       if token <> '' then
       begin
         Log('Enrollment token supplied - running one-time enrollment before starting services.');
@@ -713,6 +790,8 @@ begin
       // redeem an activation code. Without --code the device is activated later from the
       // tray or `CloudOrc.ControlAgent.exe enroll --code ...`.
       apiBase := GetNamedParam('api-base');
+      if (apiBase = '') and ('{#DefaultApiBase}' <> '') and not FileExists(ExpandConstant('{commonappdata}\CloudOrc\ControlAgentctivation.json')) then
+        apiBase := '{#DefaultApiBase}';
       portalUrl := GetNamedParam('portal-url');
       if apiBase <> '' then
       begin
@@ -757,5 +836,9 @@ begin
     StopServiceIfPresent('{#ControlAgentServiceName}');
     DeleteServiceIfPresent('{#WatchdogServiceName}');
     DeleteServiceIfPresent('{#ControlAgentServiceName}');
+#ifdef TallyEdition
+    // Only the profile marker goes: a later server-agent install on this machine must not inherit Tally-only mode.
+    DeleteFile(ExpandConstant('{commonappdata}\CloudOrc\ControlAgent\profile.json'));
+#endif
   end;
 end;

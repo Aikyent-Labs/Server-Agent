@@ -18,6 +18,10 @@ public sealed class ControlAgentOptions
     /// </summary>
     public bool LocalFileModeEnabled { get; set; } = true;
 
+    /// <summary>"Server" (default) or "TallyLocal" (CloudOrc Tally Agent on a customer PC) - see <see cref="AgentProfiles"/>.
+    /// Set via {DataDirectory}\profile.json, never in appsettings.json.</summary>
+    public string Profile { get; set; } = AgentProfiles.Server;
+
     /// <summary>
     /// Root data directory. Sub-directories (commands, processing, completed, failed,
     /// results, logs) are created underneath this at startup if they do not exist.
