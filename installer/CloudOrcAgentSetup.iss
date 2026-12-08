@@ -42,7 +42,7 @@
 ; existing CloudOrc SERVER agent (that one already serves Tally on its server). Optional /DDefaultApiBase=https://...
 ; bakes the control-plane address in, so a double-click install only needs the activation code in the tray.
 ;   "<path-to-ISCC.exe>" /DTallyEdition /DMyAppVersion=1.0.0 installer\CloudOrcAgentSetup.iss
-; Exit code 40 = this PC already runs the CloudOrc Server Agent.
+; Exit code 40 = this PC is an enrolled CloudOrc server (an unenrolled older agent is upgraded in place).
 ;
 ; Exit codes (checkable from a calling script): 0 = success. 2 = invalid arguments.
 ; 10 = Control Agent service did not reach Running. 11 = Watchdog Agent service did not
@@ -444,9 +444,10 @@ begin
 end;
 
 #ifdef TallyEdition
-// The Tally Agent locks the agent to profile TallyLocal. On a machine that already runs the CloudOrc SERVER agent
-// (no profile.json, or profile Server) that would switch off provisioning, backup and Remote Workspace - refuse.
-// A machine already holding the Tally Agent (profile TallyLocal) is a normal upgrade/repair.
+// The Tally Agent locks the agent to profile TallyLocal. On a machine where the CloudOrc SERVER agent is in use
+// (enrolled: enrollment.dat, and no profile TallyLocal) that would switch off provisioning, backup and Remote
+// Workspace - refuse. Upgraded in place (becomes the Tally Agent): a machine already holding the Tally Agent, and an
+// old server agent that was never enrolled (installed, but not connected to CloudOrc - nothing to break).
 function IsExistingServerAgent(): Boolean;
 var
   ProfileFile: String;
@@ -455,6 +456,11 @@ begin
   Result := False;
   if not FileExists(ExpandConstant('{autopf}\CloudOrc\Agents\ControlAgent\CloudOrc.ControlAgent.exe')) then
     exit;
+  if not FileExists(ExpandConstant('{commonappdata}\CloudOrc\ControlAgent\enrollment.dat')) then
+  begin
+    Log('An earlier CloudOrc agent is installed but not enrolled - upgrading it to the CloudOrc Tally Agent.');
+    exit;
+  end;
   ProfileFile := ExpandConstant('{commonappdata}\CloudOrc\ControlAgent\profile.json');
   if FileExists(ProfileFile) and LoadStringFromFile(ProfileFile, Content) and (Pos('TallyLocal', String(Content)) > 0) then
     exit;
@@ -470,8 +476,8 @@ begin
   if IsExistingServerAgent() then
   begin
     if not WizardSilent() then
-      MsgBox('This computer already runs the CloudOrc Server Agent, which already connects Tally on this machine. ' +
-        'The CloudOrc Tally Agent is only for your own office PC.', mbError, MB_OK);
+      MsgBox('This computer is a CloudOrc server: its CloudOrc Server Agent is connected to CloudOrc and already ' +
+        'connects Tally here. The CloudOrc Tally Agent is only for your own office PC. Nothing was changed.', mbError, MB_OK);
     ExitProcess(40);
   end;
 #endif
