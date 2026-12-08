@@ -199,13 +199,14 @@ public class WorkspaceFallbackTests
     }
 
     [Fact]
-    public void A_new_panel_that_never_wrote_a_heartbeat_gets_twice_the_limit()
+    public void A_state_file_of_another_process_never_gets_a_healthy_panel_killed()
     {
+        // Stale file from an earlier logon (e.g. an administrator's) that the new user's panel cannot overwrite.
         var p = new WorkspaceUiRecoveryPolicy(Options());
         var t = new WorkspaceUiRecoveryPolicy.Tracker { FirstSeenAt = T0.AddHours(-1) };
         var oldState = new WorkspaceSessionState { SessionId = 2, ProcessId = 10, State = WorkspaceSessionState.StateRunning, HeartbeatAt = T0.AddMinutes(-30) };
         Assert.Equal(WorkspaceUiAction.None, p.Decide(Obs(true, oldState, proc: new SessionProcess(2, 99, T0.AddSeconds(-100))), t, T0).Action);
-        Assert.Equal(WorkspaceUiAction.KillHung, p.Decide(Obs(true, oldState, proc: new SessionProcess(2, 99, T0.AddSeconds(-200))), t, T0).Action);
+        Assert.Equal(WorkspaceUiAction.None, p.Decide(Obs(true, oldState, proc: new SessionProcess(2, 99, T0.AddHours(-2))), t, T0).Action);
     }
 
     [Fact]

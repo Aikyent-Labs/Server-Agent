@@ -208,7 +208,10 @@ public sealed class WorkspaceUiRecoveryPolicy(WorkspaceUiOptions options)
             return f.State == WorkspaceSessionState.StateRunning && now - f.HeartbeatAt > limit;
         }
 
-        return proc.StartedAt is { } started && now - started > limit * 2;
+        // The file belongs to another (older) process: it says nothing about this panel. Judging on process age
+        // killed healthy panels every 3 minutes when a stale file from an earlier logon (another user / an
+        // administrator) blocked the new panel's own write - the TSPlus panel then came back. Never judge.
+        return false;
     }
 
     private static bool IsCurrentLogon(WorkspaceSessionState f, SessionObservation s) =>

@@ -110,6 +110,7 @@ public partial class ShellWindow : Window
         _hwnd = new WindowInteropHelper(this).Handle;
         WindowStyles.MakeToolWindow(_hwnd);
         WindowStyles.SetNoActivate(_hwnd, true);
+        PreviewMouseLeftButtonDown += OnPanelMouseDown;
         _hotKeys = new HotKeys(_hwnd);
         _hotKeys.Pressed += id =>
         {
@@ -213,6 +214,19 @@ public partial class ShellWindow : Window
 
         _leftAt = IsMouseOver ? DateTime.MaxValue : DateTime.UtcNow;
         QueueShape();
+    }
+
+    /// <summary>
+    /// The panel opens at sign-in without taking focus (WS_EX_NOACTIVATE), so a click inside it did not
+    /// make it the active window: in a .connect / RemoteApp session the caret showed in Support but every
+    /// key went to the app behind. A click on the open panel is a user gesture: take keyboard focus then.
+    /// </summary>
+    private void OnPanelMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_mode != PanelMode.Expanded || IsActive || _hwnd == IntPtr.Zero) return;
+        WindowStyles.SetNoActivate(_hwnd, false);
+        WindowTracker.Focus(_hwnd);
+        Activate();
     }
 
     private Rect _placedFor = Rect.Empty;
@@ -546,9 +560,12 @@ public partial class ShellWindow : Window
             ? "Allowed file types: " + string.Join(", ", caps.Files.AllowedExtensions.Select(x => "." + x.TrimStart('.')))
             : string.Empty;
         FilesTitle.Text = filesOk ? "File transfer is allowed" : "File transfer is off";
-        FilesDetail.Text = filesOk
-            ? "Upload files from your PC to your workspace, or save files from your workspace to your PC."
-            : caps.Files.Reason ?? "File transfer is turned off by your administrator.";
+        FilesDetail.Text = !filesOk
+            ? caps.Files.Reason ?? "File transfer is turned off by your administrator."
+            : caps.Files.DriveRedirection
+                ? "Upload files from your PC to your workspace, or save files from your workspace to your PC."
+                // No PC drive sharing: uploads cannot reach the PC; "Save to my PC" goes by email link.
+                : "Save files from your workspace to your PC (a download link is sent to your email). Upload from your PC needs PC drive sharing, which is off for this server.";
         Tone(FilesCard, filesOk ? "ok" : "bad");
         UploadButton.IsEnabled = SaveToPcButton.IsEnabled = SendFileButton.IsEnabled = filesOk;
         var why = filesOk ? null : "File transfer is turned off by your administrator.";

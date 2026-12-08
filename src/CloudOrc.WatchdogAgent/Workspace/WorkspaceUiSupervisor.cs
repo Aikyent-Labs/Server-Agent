@@ -119,7 +119,7 @@ public sealed class WorkspaceUiSupervisor(
                 continue;
             }
 
-            var state = ReadStateFile(s.SessionId);
+            var state = ReadStateFile(s.SessionId, s.Username);
             var mine = processes.Where(p => p.SessionId == s.SessionId).ToList();
             var uiProcess = mine.FirstOrDefault(p => p.ProcessId == state?.ProcessId) ?? mine.OrderBy(p => p.StartedAt ?? DateTimeOffset.MaxValue).FirstOrDefault();
             var obs = new SessionObservation(s.SessionId, s.Username, s.LogonTime, uiRunning, state, desktops.Contains(s.SessionId),
@@ -268,7 +268,7 @@ public sealed class WorkspaceUiSupervisor(
     }
 
     /// <summary>State file written by the panel. Trusted only when it is owned by that session's user (or by an admin/SYSTEM).</summary>
-    private WorkspaceSessionState? ReadStateFile(int sessionId)
+    private WorkspaceSessionState? ReadStateFile(int sessionId, string sessionUser)
     {
         var path = WorkspaceSessionState.PathFor(sessionId);
         try
@@ -284,16 +284,47 @@ public sealed class WorkspaceUiSupervisor(
                 var owner = new FileInfo(path).GetAccessControl().GetOwner(typeof(SecurityIdentifier))?.Value;
                 if (owner is not null && owner != expected && owner != "S-1-5-18" && owner != "S-1-5-32-544")
                 {
-                    logger.LogWarning("Ignoring workspace state file for session {Session}: owned by another account.", sessionId);
+                    // Left by another account in an earlier logon with this session id: the current user's panel
+                    // may not overwrite it (only its own files), so remove it and let the panel write its own.
+                    DeleteStaleStateFile(path, sessionId, "owned by another account");
                     return null;
                 }
             }
 
-            return JsonSerializer.Deserialize<WorkspaceSessionState>(File.ReadAllText(path), WorkspaceProtocol.JsonOptions);
+            var state = JsonSerializer.Deserialize<WorkspaceSessionState>(File.ReadAllText(path), WorkspaceProtocol.JsonOptions);
+            if (state is not null && !SameUser(state.Username, sessionUser))
+            {
+                // E.g. written by an administrator (owner = Administrators group) before a customer user got this
+                // session id: stale, and it blocks the new panel's heartbeat. Remove it.
+                DeleteStaleStateFile(path, sessionId, $"written for '{state.Username}', session user is '{sessionUser}'");
+                return null;
+            }
+
+            return state;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
             return null;
+        }
+    }
+
+    private static bool SameUser(string? a, string? b)
+    {
+        static string Bare(string? u) => (u ?? string.Empty).Split('\\').Last().Split('@').First();
+        return string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)
+            || string.Equals(Bare(a), Bare(b), StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void DeleteStaleStateFile(string path, int sessionId, string why)
+    {
+        try
+        {
+            File.Delete(path);
+            logger.LogInformation("Removed a stale workspace state file for session {Session} ({Why}).", sessionId, why);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            logger.LogWarning("Ignoring workspace state file for session {Session} ({Why}); could not remove it: {Error}", sessionId, why, ex.Message);
         }
     }
 

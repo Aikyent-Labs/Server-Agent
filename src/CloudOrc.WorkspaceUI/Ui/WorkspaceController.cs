@@ -281,7 +281,6 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
     private DateTime? _problemSince;
     private DateTime? _agentDownSince; // the local CloudOrc agent (token, policy) does not answer the pipe
     private bool _firstLoadDone;
-    private bool _everConnected;
     private bool _stepAside;
     private bool _cacheLoaded;
 
@@ -307,16 +306,15 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
     {
         if (PreviewLauncher) return false;
         if (!_cacheLoaded) return _stepAside; // decide only once the last session's context is read
-        // Before the first answer: trust the last session (cached context = it worked) - else let TSPlus show.
-        if (!_firstLoadDone) return Context is null;
-        if (!_everConnected && ConnectionState != "connected") return true; // failed at sign-in
-        // A problem = CloudOrc backend not reachable OR the local agent down (without it the panel's token
-        // and policy cannot be renewed, even if a still-valid token keeps backend calls working a while).
-        DateTime? backendSince = ConnectionState == "connected" ? null : _problemSince;
-        DateTime? since = backendSince is null ? _agentDownSince
-            : _agentDownSince is null ? backendSince
-            : backendSince < _agentDownSince ? backendSince : _agentDownSince;
-        return since is { } t && DateTime.UtcNow - t >= StepAsideAfter;
+        // Owner rule (8 Dec 2026): the TSPlus panel only for a REAL problem. A slow or unreachable CloudOrc
+        // backend / agent at sign-in or later is not one while this panel can still launch the user's apps
+        // (last session's context or the TSPlus-published apps, read locally): it stays, shows the offline
+        // banner and recovers by itself on the next heartbeat. Crash, hang, kill switch and "workspace
+        // disabled" still bring the TSPlus panel back (App.xaml.cs, Watch).
+        if (Context is not null || HasPublishedApps) return false;
+        // Nothing at all to offer (first sign-in, no apps known): wait for CloudOrc, step aside if it fails.
+        if (!_firstLoadDone) return true;
+        return ConnectionState != "connected";
     }
 
     private void UpdateTsplusHiding()
@@ -325,9 +323,12 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
         var ctx = Context;
         // Decide only once the app list is known: deciding before it would show the TSPlus panel for a moment.
         if (!_appsKnown) return;
+        // No context yet (first sign-in, CloudOrc not answered): this panel already lists the user's TSPlus
+        // apps, so it replaces the TSPlus panel; a later "disabled" answer exits and restores it.
         var hide = !StepAside
-            && ctx is not null
-            && ctx.WorkspaceEnabled && (ctx.HideTsplusPanel || (IsSeamless && HasPublishedApps))
+            && (ctx is null
+                ? IsSeamless && HasPublishedApps
+                : ctx.WorkspaceEnabled && (ctx.HideTsplusPanel || (IsSeamless && HasPublishedApps)))
             && !_fallbackKeepTsplus && !PreviewLauncher;
         var decision = $"launcherMode={IsSeamless} apps={PublishedApps.Count} hideTsplus={hide}" + (_fallbackKeepTsplus ? " (fallback switch: TSPlus panel kept)" : string.Empty);
         if (decision != _lastHidingDecision)
@@ -509,7 +510,6 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
         if (state == "connected")
         {
             _problemSince = null;
-            _everConnected = true;
         }
         else
         {

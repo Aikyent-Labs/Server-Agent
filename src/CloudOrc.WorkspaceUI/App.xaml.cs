@@ -133,8 +133,9 @@ public partial class App : Application
         controller.RestartRequested += () => Dispatcher.BeginInvoke(() => RestartSelf(shell));
         // Never two panels: without a cached context (first sign-in) wait for CloudOrc's answer - the window
         // comes up when it is reachable, otherwise the TSPlus panel stays (see WorkspaceController.StepAside).
-        if (LocalCache.Load()?.Context is not null || force) shell.Show();
-        else Log.Write("No cached workspace context: panel waits for CloudOrc before showing.");
+        // First sign-in with apps known locally (TSPlus-published): show at once, CloudOrc answers later.
+        if (LocalCache.Load()?.Context is not null || force || HasLocalApps()) shell.Show();
+        else Log.Write("No cached workspace context and no apps: panel waits for CloudOrc before showing.");
 
         _fallback = new FallbackGuard(Environment.UserName, Dispatcher);
         _fallback.AltTabChanged += (on, why) => shell.SetAltTabEnabled(on, why);
@@ -178,6 +179,12 @@ public partial class App : Application
         }
     }
 
+    private static bool HasLocalApps()
+    {
+        try { return TsplusAppSource.ForCurrentUser().Count > 0; }
+        catch (Exception ex) { Log.Error("local apps", ex); return false; }
+    }
+
     /// <summary>Clean self-restart (workspace.ui.restart): start the new instance, then exit; the apps are untouched.</summary>
     private void RestartSelf(ShellWindow shell)
     {
@@ -216,10 +223,25 @@ public partial class App : Application
         base.OnExit(e);
     }
 
+    private readonly Queue<DateTime> _uiErrors = new();
+
+    /// <summary>
+    /// One failed UI handler (a timer tick, a click) must not end the panel and bring the TSPlus panel back:
+    /// log it and keep running. Only a burst (5 in a minute = the UI is really broken) ends it; Watch restarts it.
+    /// </summary>
     private void OnDispatcherException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         e.Handled = true;
-        Crash("dispatcher", e.Exception);
+        var now = DateTime.UtcNow;
+        _uiErrors.Enqueue(now);
+        while (_uiErrors.Count > 0 && now - _uiErrors.Peek() > TimeSpan.FromMinutes(1)) _uiErrors.Dequeue();
+        if (_uiErrors.Count >= 5)
+        {
+            Crash("dispatcher (repeated)", e.Exception);
+            return;
+        }
+
+        Log.Error("ui handler (panel keeps running)", e.Exception);
     }
 
     private static void Crash(string where, Exception? ex)

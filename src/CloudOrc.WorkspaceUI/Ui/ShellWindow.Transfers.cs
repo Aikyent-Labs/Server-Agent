@@ -71,7 +71,11 @@ public partial class ShellWindow
         if (drives is null)
         {
             // Without shared drives the panel cannot read the PC (Windows keeps the PC's files out of the session).
-            ShowToast("To upload, reconnect with the CloudOrc RDP file from the portal (it shares your PC's drives), then try again.");
+            // Two different causes: the server does not allow PC drive sharing at all (only CloudOrc can turn it
+            // on - reconnecting would not help), or this connection was opened without sharing the drives.
+            ShowToast(_c.Caps?.Files.DriveRedirection == false
+                ? "Upload from your PC needs PC drive sharing, which is turned off for this server. Ask CloudOrc support to turn it on. You can still save files to your PC."
+                : "To upload, reconnect with the CloudOrc RDP file from the portal (it shares your PC's drives), then try again.");
             return;
         }
 
