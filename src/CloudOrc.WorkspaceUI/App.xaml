@@ -6,17 +6,28 @@
   <Application.Resources>
     <ResourceDictionary>
       <!-- Tokens (swapped for system colours in High Contrast, see App.ApplyHighContrast). -->
-      <SolidColorBrush x:Key="RailBg" Color="#0F172A"/>
-      <SolidColorBrush x:Key="RailFg" Color="#CBD5E1"/>
-      <SolidColorBrush x:Key="RailHover" Color="#1E293B"/>
+      <!-- Design 9 Dec 2026: deep "blue stone" rail with a blue selected tile; white panel inside. -->
+      <SolidColorBrush x:Key="RailBg" Color="#102A4C"/>
+      <SolidColorBrush x:Key="RailBorder" Color="#2C4F82"/>
+      <SolidColorBrush x:Key="RailFg" Color="#C9D6EA"/>
+      <SolidColorBrush x:Key="RailHover" Color="#1D3B66"/>
+      <SolidColorBrush x:Key="RailDivider" Color="#26446F"/>
+      <SolidColorBrush x:Key="RailLogo" Color="#7DB3FF"/>
+      <SolidColorBrush x:Key="RailDanger" Color="#FCA5A5"/>
+      <SolidColorBrush x:Key="PanelBorder" Color="#D6E2F5"/>
       <SolidColorBrush x:Key="RailSelected" Color="#2563EB"/>
+      <SolidColorBrush x:Key="RailSelectedFg" Color="#FFFFFF"/>
       <SolidColorBrush x:Key="PanelBg" Color="#FFFFFF"/>
-      <SolidColorBrush x:Key="SurfaceBg" Color="#F8FAFC"/>
+      <SolidColorBrush x:Key="SurfaceBg" Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="GroupBg" Color="#F6F9FE"/>
       <SolidColorBrush x:Key="Fg" Color="#0F172A"/>
       <SolidColorBrush x:Key="Muted" Color="#64748B"/>
-      <SolidColorBrush x:Key="Border" Color="#E2E8F0"/>
+      <SolidColorBrush x:Key="Border" Color="#E3EAF4"/>
+      <SolidColorBrush x:Key="ControlBorder" Color="#D5DFEC"/>
       <SolidColorBrush x:Key="Accent" Color="#2563EB"/>
-      <SolidColorBrush x:Key="AccentSoft" Color="#EFF6FF"/>
+      <SolidColorBrush x:Key="AccentSoft" Color="#EAF2FF"/>
+      <SolidColorBrush x:Key="AccentBorder" Color="#BFD5FB"/>
+      <SolidColorBrush x:Key="Idle" Color="#94A3B8"/>
       <SolidColorBrush x:Key="Ok" Color="#16A34A"/>
       <SolidColorBrush x:Key="OkSoft" Color="#F0FDF4"/>
       <SolidColorBrush x:Key="Warn" Color="#D97706"/>
@@ -74,31 +85,37 @@
       </Style>
 
       <!-- Rail button: icon + short label; keyboard focusable with a visible focus ring. -->
+      <!-- Rail focus ring: drawn only when moving with the keyboard (Tab), never after a mouse click. -->
+      <Style x:Key="RailFocusRing">
+        <Setter Property="Control.Template">
+          <Setter.Value>
+            <ControlTemplate>
+              <Border CornerRadius="12" BorderThickness="2" BorderBrush="{DynamicResource RailLogo}" Margin="-1"/>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
       <Style x:Key="RailButton" TargetType="Button">
         <Setter Property="Foreground" Value="{DynamicResource RailFg}"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Width" Value="52"/>
-        <Setter Property="Height" Value="50"/>
-        <Setter Property="Margin" Value="0,2"/>
+        <Setter Property="Height" Value="52"/>
+        <Setter Property="Margin" Value="0,1"/>
         <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource RailFocusRing}"/>
         <Setter Property="Template">
           <Setter.Value>
             <ControlTemplate TargetType="Button">
-              <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="8" BorderThickness="2" BorderBrush="Transparent">
+              <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="12" BorderThickness="2" BorderBrush="Transparent">
                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
               </Border>
               <ControlTemplate.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                   <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RailHover}"/>
-                  <Setter Property="Foreground" Value="White"/>
-                </Trigger>
-                <Trigger Property="IsKeyboardFocused" Value="True">
-                  <Setter TargetName="Bd" Property="BorderBrush" Value="#93C5FD"/>
                 </Trigger>
                 <Trigger Property="Tag" Value="selected">
                   <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RailSelected}"/>
-                  <Setter Property="Foreground" Value="White"/>
+                  <Setter Property="Foreground" Value="{DynamicResource RailSelectedFg}"/>
                 </Trigger>
               </ControlTemplate.Triggers>
             </ControlTemplate>
@@ -106,17 +123,26 @@
         </Setter>
       </Style>
 
+      <Style x:Key="ButtonFocusRing">
+        <Setter Property="Control.Template">
+          <Setter.Value>
+            <ControlTemplate>
+              <Border CornerRadius="9" BorderThickness="2" BorderBrush="{DynamicResource Accent}" Margin="-2"/>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
       <Style x:Key="BaseButton" TargetType="Button">
         <Setter Property="FontFamily" Value="{StaticResource TextFont}"/>
         <Setter Property="FontSize" Value="12.5"/>
         <Setter Property="Padding" Value="12,6"/>
         <Setter Property="Cursor" Value="Hand"/>
-        <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="FocusVisualStyle" Value="{StaticResource ButtonFocusRing}"/>
         <Setter Property="Template">
           <Setter.Value>
             <ControlTemplate TargetType="Button">
               <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                      BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                      BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8" Padding="{TemplateBinding Padding}">
                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center">
                   <ContentPresenter.Resources>
                     <!-- Text inside a button takes the button's colour (the app-wide TextBlock style would force dark text). -->
@@ -130,10 +156,6 @@
               <ControlTemplate.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                   <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
-                </Trigger>
-                <Trigger Property="IsKeyboardFocused" Value="True">
-                  <Setter TargetName="Bd" Property="BorderBrush" Value="#1D4ED8"/>
-                  <Setter TargetName="Bd" Property="BorderThickness" Value="2"/>
                 </Trigger>
                 <Trigger Property="IsEnabled" Value="False">
                   <Setter TargetName="Bd" Property="Opacity" Value="0.45"/>
@@ -152,7 +174,7 @@
       <Style x:Key="SecondaryButton" TargetType="Button" BasedOn="{StaticResource BaseButton}">
         <Setter Property="Background" Value="{DynamicResource PanelBg}"/>
         <Setter Property="Foreground" Value="{DynamicResource Fg}"/>
-        <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource ControlBorder}"/>
         <Setter Property="BorderThickness" Value="1"/>
       </Style>
       <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource BaseButton}">

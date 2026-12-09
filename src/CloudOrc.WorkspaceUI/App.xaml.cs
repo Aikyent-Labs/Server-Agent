@@ -44,6 +44,7 @@ public partial class App : Application
 #if DEBUG
         // Developer preview of the RemoteApp launcher ("Your Apps") on a desktop session. Never in Release.
         WorkspaceController.PreviewLauncher = e.Args.Any(a => a.Equals("--preview-launcher", StringComparison.OrdinalIgnoreCase));
+        WorkspaceController.PreviewApps = e.Args.Any(a => a.Equals("--demo-apps", StringComparison.OrdinalIgnoreCase));
 #endif
         var pipeName = e.Args.FirstOrDefault(a => a.StartsWith("--pipe=", StringComparison.OrdinalIgnoreCase))?.Split('=', 2)[1]
                        ?? WorkspaceProtocol.PipeName;
@@ -56,7 +57,8 @@ public partial class App : Application
             catch (ArgumentException) { /* already gone */ }
         }
 
-        startedByWatch |= e.Args.Any(a => a.Equals("--started-by=restart", StringComparison.OrdinalIgnoreCase));
+        var selfRestart = e.Args.Any(a => a.Equals("--started-by=restart", StringComparison.OrdinalIgnoreCase));
+        startedByWatch |= selfRestart;
         var openArg = e.Args.FirstOrDefault(a => a.StartsWith("--open", StringComparison.OrdinalIgnoreCase));
         _mutex = new Mutex(true, @"Local\CloudOrc.WorkspaceUI", out var createdNew);
         if (!createdNew)
@@ -115,6 +117,12 @@ public partial class App : Application
 
         var sessionId = SessionActions.CurrentSessionId;
         Log.Write($"WorkspaceUI {AppInfo.Version} starting in session {sessionId} (startedByWatch={startedByWatch}, force={force}).");
+        // Read BEFORE this run overwrites the state file: did the previous panel stop unexpectedly?
+        var recovered = selfRestart || PanelRecovery.WasRecovered(PanelRecovery.ReadPrevious(sessionId), Environment.UserName,
+            Environment.ProcessId, DateTimeOffset.UtcNow, PanelRecovery.IsAlive);
+#if DEBUG
+        recovered |= e.Args.Any(a => a.Equals("--demo-alert", StringComparison.OrdinalIgnoreCase)); // developer preview of the popup
+#endif
 
         var pipe = new AgentPipeClient(pipeName);
         var api = new WorkspaceApi(pipe);
@@ -154,6 +162,20 @@ public partial class App : Application
         _assistance = new AssistanceManager(api, Dispatcher);
         shell.AttachAssistance(_assistance);
         _ = controller.StartAsync(startedByWatch, force);
+
+        if (recovered)
+        {
+            Log.Write("Panel restored after the previous one stopped: telling the user.");
+            Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => controller.AddLocalAlert(new AlertItem
+            {
+                Id = "local:panel-restored:" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                Type = Ui.AlertTypes.PanelRestored,
+                Severity = "success",
+                Title = "CloudOrc panel restored",
+                Message = "The CloudOrc panel restarted automatically and is now running. Your Windows session and applications were not interrupted.",
+                CreatedAt = DateTimeOffset.Now
+            }));
+        }
     }
 
     /// <summary>
@@ -260,6 +282,16 @@ public partial class App : Application
         Resources["RailFg"] = SystemColors.WindowTextBrush;
         Resources["RailHover"] = SystemColors.HighlightBrush;
         Resources["RailSelected"] = SystemColors.HighlightBrush;
+        Resources["RailSelectedFg"] = SystemColors.HighlightTextBrush;
+        Resources["RailBorder"] = SystemColors.WindowTextBrush;
+        Resources["ControlBorder"] = SystemColors.WindowTextBrush;
+        Resources["AccentBorder"] = SystemColors.HighlightBrush;
+        Resources["Idle"] = SystemColors.GrayTextBrush;
+        Resources["RailDivider"] = SystemColors.WindowTextBrush;
+        Resources["RailLogo"] = SystemColors.WindowTextBrush;
+        Resources["RailDanger"] = SystemColors.WindowTextBrush;
+        Resources["PanelBorder"] = SystemColors.WindowTextBrush;
+        Resources["GroupBg"] = SystemColors.WindowBrush;
         Resources["PanelBg"] = SystemColors.WindowBrush;
         Resources["SurfaceBg"] = SystemColors.WindowBrush;
         Resources["Fg"] = SystemColors.WindowTextBrush;

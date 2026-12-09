@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -19,7 +20,7 @@ public partial class ShellWindow : Window
 {
     private static readonly Dictionary<string, (string Glyph, string Label)> RailDefs = new()
     {
-        ["apps"] = ("", "Apps"),
+        ["apps"] = ("\uE8A9", "Apps"),
         ["backup"] = ("", "Backup"),
         ["files"] = ("", "Files"),
         ["clipboard"] = ("", "Clipboard"),
@@ -60,6 +61,7 @@ public partial class ShellWindow : Window
         InitializeComponent();
         _c = controller;
         DataContext = controller;
+        SetUpAppLists();
 
         SourceInitialized += OnSourceInitialized;
         // Hidden to the edge: pointing at the edge handle (a short dwell, so brushing past does nothing) or
@@ -85,14 +87,7 @@ public partial class ShellWindow : Window
         _c.Toast += ShowToast;
         BackupPane.Attach(_c.Api, ShowToast);
         InitTransfers();
-        _c.CriticalAlert += alert =>
-        {
-            // Material notification: reveal the panel WITHOUT taking focus from the user's app.
-            _criticalUntil = DateTime.UtcNow.AddSeconds(20);
-            SelectTab("alerts");
-            SetMode(PanelMode.Expanded, activate: false);
-            ShowToast(alert.Title ?? "New alert");
-        };
+        _c.NewAlert += ShowAlertPopup;
 
         SystemParameters.StaticPropertyChanged += (_, e) =>
         {
@@ -360,7 +355,7 @@ public partial class ShellWindow : Window
             if (!RailDefs.TryGetValue(item, out var def)) continue;
             var glyph = new TextBlock { Text = def.Glyph, Style = (Style)FindResource("Icon"), FontSize = 17 };
             glyph.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
-            var label = new TextBlock { Text = def.Label, FontSize = 9.5, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.NoWrap };
+            var label = new TextBlock { Text = def.Label, FontSize = 10, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.NoWrap };
             label.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
             var stack = new StackPanel();
             stack.Children.Add(glyph);
@@ -401,12 +396,13 @@ public partial class ShellWindow : Window
     {
         var glyph = new TextBlock { Text = "\uE7E8", Style = (Style)FindResource("Icon"), FontSize = 17 }; // power
         glyph.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
-        var label = new TextBlock { Text = "Log out", FontSize = 9.5, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.NoWrap };
+        var label = new TextBlock { Text = "Log out", FontSize = 10, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.NoWrap };
         label.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
         var stack = new StackPanel();
         stack.Children.Add(glyph);
         stack.Children.Add(label);
         var button = new Button { Style = (Style)FindResource("RailButton"), Content = stack, ToolTip = "Log out of the remote session", Tag = "logout" };
+        button.SetResourceReference(ForegroundProperty, "RailDanger");
         System.Windows.Automation.AutomationProperties.SetName(button, "Log out");
         button.Click += (_, _) =>
         {
@@ -437,6 +433,9 @@ public partial class ShellWindow : Window
         {
             element.Visibility = name == tab ? Visibility.Visible : Visibility.Collapsed;
         }
+
+        AppsFooter.Visibility = tab == "apps" ? Visibility.Visible : Visibility.Collapsed;
+        HeaderTab.Text = TabTitles.TryGetValue(tab, out var title) ? title : "Apps";
 
         if (tab == "backup") BackupPane.Activate(); else BackupPane.Deactivate();
         if (tab == "alerts") _ = _c.LoadAlertsAsync();
@@ -518,6 +517,7 @@ public partial class ShellWindow : Window
         });
         ConnDot.Fill = brush;
         HeaderDot.Fill = brush;
+        FooterDot.Fill = brush;
     }
 
     private void UpdateCapabilities()
@@ -578,6 +578,38 @@ public partial class ShellWindow : Window
     private void Tone(Border card, string tone)
     {
         card.Background = (Brush)FindResource(tone switch { "ok" => "OkSoft", "warn" => "WarnSoft", "bad" => "BadSoft", _ => "PanelBg" });
+    }
+
+    private NotificationWindow? _alertPopup;
+
+    /// <summary>
+    /// A new alert pops up at the bottom-right (beside the rail), without taking focus from the user's app,
+    /// and closes by itself; "View details" opens the Alerts tab, where the alert stays.
+    /// </summary>
+    private void ShowAlertPopup(AlertItem alert)
+    {
+        try
+        {
+            _alertPopup?.Close();
+            if (alert.IsCritical) _criticalUntil = DateTime.UtcNow.AddSeconds(20);
+            var popup = new NotificationWindow(alert, _c.BrandName, () => Open("alerts"));
+            popup.Closed += (_, _) => { if (ReferenceEquals(_alertPopup, popup)) _alertPopup = null; };
+            _alertPopup = popup;
+            var area = CurrentWorkArea();
+            // keep clear of the rail (and of the open panel) when they sit on the right edge
+            var reserve = _leftSide ? 0 : _mode switch
+            {
+                PanelMode.Expanded => PanelLayout.RailWidth + PanelLayout.PanelWidth + PanelLayout.EdgeGap,
+                PanelMode.Rail => PanelLayout.RailWidth + PanelLayout.EdgeGap,
+                _ => 0
+            };
+            popup.ShowAt(area, reserve);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("alert popup", ex);
+            ShowToast(alert.Title ?? "New alert");
+        }
     }
 
     private void ShowToast(string message)
@@ -759,6 +791,99 @@ public partial class ShellWindow : Window
         if ((sender as FrameworkElement)?.Tag is not WindowVm w) return;
         _c.FocusWindow(w.Handle);
         CollapseForApp();
+    }
+
+    // ------------------------------------------------------------------ apps: My Apps / All Apps + search
+
+    private static readonly Dictionary<string, string> TabTitles = new()
+    {
+        ["apps"] = "Apps", ["backup"] = "Backup", ["files"] = "Files & Transfer", ["clipboard"] = "Clipboard", ["print"] = "Print",
+        ["ai"] = "AI Assist", ["support"] = "Support", ["alerts"] = "Alerts", ["more"] = "Settings",
+    };
+
+    private ListCollectionView? _runningView, _availableView, _allAppsView;
+    private string _appSearch = string.Empty;
+
+    /// <summary>Own views over the controller's lists, so the search filter never touches the app switcher.</summary>
+    private void SetUpAppLists()
+    {
+        _runningView = new ListCollectionView(_c.RunningApps) { Filter = o => MatchesSearch(o) };
+        _availableView = new ListCollectionView(_c.PublishedApps) { Filter = o => MatchesSearch(o) };
+        _allAppsView = new ListCollectionView(_c.PublishedApps) { Filter = o => MatchesSearch(o) };
+        RunningList.ItemsSource = _runningView;
+        AvailableList.ItemsSource = _availableView;
+        AllAppsList.ItemsSource = _allAppsView;
+    }
+
+    private bool MatchesSearch(object item)
+    {
+        if (_appSearch.Length == 0) return true;
+        return item switch
+        {
+            RunningAppVm r => r.Name.Contains(_appSearch, StringComparison.OrdinalIgnoreCase)
+                              || r.Windows.Any(w => w.Title.Contains(_appSearch, StringComparison.OrdinalIgnoreCase)),
+            PublishedAppVm p => p.Name.Contains(_appSearch, StringComparison.OrdinalIgnoreCase),
+            _ => true
+        };
+    }
+
+    private void OnAppSearchChanged(object sender, TextChangedEventArgs e)
+    {
+        _appSearch = AppSearch.Text.Trim();
+        AppSearchHint.Visibility = AppSearch.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _runningView?.Refresh();
+        _availableView?.Refresh();
+        _allAppsView?.Refresh();
+        var any = (_runningView?.Count ?? 0) + (_availableView?.Count ?? 0) > 0;
+        NoSearchMatch.Visibility = _appSearch.Length > 0 && !any ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ShowAppsView(bool all)
+    {
+        MyAppsView.Visibility = all ? Visibility.Collapsed : Visibility.Visible;
+        AllAppsView.Visibility = all ? Visibility.Visible : Visibility.Collapsed;
+        MyAppsTab.Tag = all ? null : "selected";
+        AllAppsTab.Tag = all ? "selected" : null;
+    }
+
+    private void OnMyAppsClick(object sender, RoutedEventArgs e) => ShowAppsView(false);
+
+    private void OnAllAppsClick(object sender, RoutedEventArgs e) => ShowAppsView(true);
+
+    private void OnCollapseAllClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        foreach (var g in _c.RunningApps) g.Expanded = false;
+    }
+
+    /// <summary>"+ Open New (TallyPrime)": start another instance of the same published app.</summary>
+    private void OnOpenNewClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.Tag is not RunningAppVm vm) return;
+        var app = _c.FindPublishedApp(vm.PublishedAppId);
+        if (app is null) return;
+        _c.Launch(app);
+        CollapseForApp();
+    }
+
+    /// <summary>"..." on a window: Minimize / Close in a small menu (Close is not one stray click away).</summary>
+    private void OnMoreWindowClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true; // the card / row behind must not act on the same click
+        if (sender is not FrameworkElement button || button.Tag is not WindowVm w) return;
+        var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        if (!w.IsMinimized)
+        {
+            var minimize = new MenuItem { Header = "Minimize" };
+            minimize.Click += (_, _) => _c.MinimizeWindow(w.Handle);
+            menu.Items.Add(minimize);
+        }
+
+        var close = new MenuItem { Header = "Close", Foreground = (Brush)FindResource("Bad") };
+        close.Click += (_, _) => _c.CloseWindow(w.Handle);
+        menu.Items.Add(close);
+        menu.IsOpen = true;
     }
 
     private void OnMinimizeWindowClick(object sender, RoutedEventArgs e)

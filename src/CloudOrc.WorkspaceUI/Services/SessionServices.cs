@@ -310,6 +310,47 @@ public sealed class SessionStateFile(int sessionId, string username)
     }
 }
 
+/// <summary>
+/// Did this panel start because the previous one in this session stopped unexpectedly (crash, hang kill,
+/// self-restart)? Read from the session state file BEFORE this run overwrites it.
+/// </summary>
+public static class PanelRecovery
+{
+    /// <summary>How recent the old panel's last heartbeat must be: a fresh sign-in hours later is not a recovery.</summary>
+    public static readonly TimeSpan Window = TimeSpan.FromMinutes(5);
+
+    public static WorkspaceSessionState? ReadPrevious(int sessionId)
+    {
+        try
+        {
+            var path = WorkspaceSessionState.PathFor(sessionId);
+            return File.Exists(path) ? JsonSerializer.Deserialize<WorkspaceSessionState>(File.ReadAllText(path), WorkspaceProtocol.JsonOptions) : null;
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"previous state: {ex.Message}");
+            return null;
+        }
+    }
+
+    public static bool WasRecovered(WorkspaceSessionState? previous, string username, int currentPid, DateTimeOffset now, Func<int, bool> isAlive)
+    {
+        if (previous is null || previous.ProcessId == currentPid) return false;
+        if (!string.Equals(previous.Username, username, StringComparison.OrdinalIgnoreCase)) return false;
+        // A user exit, disabled or fallback state means the old panel was closed on purpose.
+        if (previous.State is not (WorkspaceSessionState.StateRunning or WorkspaceSessionState.StateRestarting)) return false;
+        if (now - previous.HeartbeatAt > Window) return false;
+        return !isAlive(previous.ProcessId);
+    }
+
+    public static bool IsAlive(int pid)
+    {
+        try { using var p = System.Diagnostics.Process.GetProcessById(pid); return !p.HasExited; }
+        catch (ArgumentException) { return false; }
+        catch (InvalidOperationException) { return false; }
+    }
+}
+
 /// <summary>Non-secret per-user cache so the panel can show apps immediately and while offline.</summary>
 public static class LocalCache
 {

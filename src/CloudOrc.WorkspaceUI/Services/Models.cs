@@ -152,6 +152,8 @@ public sealed class AlertItem
     [JsonPropertyName("createdAt")] public DateTimeOffset? CreatedAt { get; set; }
 
     [JsonIgnore] public bool IsCritical => string.Equals(Severity, "critical", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Time shown in the panel: the user's local time (the backend sends UTC).</summary>
+    [JsonIgnore] public DateTime? LocalCreatedAt => CreatedAt?.LocalDateTime;
 }
 
 public sealed class TicketResult

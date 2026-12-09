@@ -1,0 +1,52 @@
+<Window x:Class="CloudOrc.WorkspaceUI.Ui.NotificationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="CloudOrc notification" WindowStyle="None" AllowsTransparency="True" Background="Transparent"
+        Topmost="True" ShowInTaskbar="False" ShowActivated="False" ResizeMode="NoResize"
+        SizeToContent="Height" Width="384" UseLayoutRounding="True"
+        AutomationProperties.Name="CloudOrc notification">
+  <!-- Alert popup (design 9 Dec 2026): bottom-right above the taskbar; closes by itself, the alert stays in Alerts. -->
+  <Border x:Name="Card" Background="{DynamicResource PanelBg}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1"
+          CornerRadius="14" Padding="16,12,12,14">
+    <StackPanel>
+      <!-- header: brand, time, close -->
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE711;" Click="OnCloseClick"
+                ToolTip="Close" AutomationProperties.Name="Close notification" VerticalAlignment="Center"/>
+        <TextBlock DockPanel.Dock="Right" x:Name="WhenText" Text="Just now" FontSize="12" Foreground="{DynamicResource Muted}"
+                   VerticalAlignment="Center" Margin="0,0,6,0"/>
+        <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE753;" FontSize="17" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <TextBlock x:Name="BrandText" Text="CloudOrc" FontSize="14.5" FontWeight="Bold" VerticalAlignment="Center"/>
+      </DockPanel>
+
+      <!-- icon + title + message -->
+      <DockPanel Margin="0,12,0,0">
+        <Border x:Name="IconCircle" DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" VerticalAlignment="Top" Margin="0,2,12,0">
+          <TextBlock x:Name="IconGlyph" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="White" FontWeight="Bold"
+                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+        <StackPanel>
+          <Border x:Name="TitleStrip" CornerRadius="6" Padding="8,3" HorizontalAlignment="Left" Margin="-8,0,0,0">
+            <TextBlock x:Name="TitleText" FontSize="15" FontWeight="Bold" TextWrapping="Wrap"/>
+          </Border>
+          <TextBlock x:Name="MessageText" FontSize="13" Foreground="#334155" TextWrapping="Wrap" Margin="0,4,0,0" LineHeight="18"/>
+        </StackPanel>
+      </DockPanel>
+
+      <!-- actions -->
+      <DockPanel Margin="42,14,0,0">
+        <Border x:Name="Pill" DockPanel.Dock="Right" CornerRadius="12" Padding="10,5" VerticalAlignment="Center">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock x:Name="PillGlyph" FontFamily="Segoe MDL2 Assets" FontSize="11" Margin="0,0,6,0" VerticalAlignment="Center"/>
+            <TextBlock x:Name="PillText" FontSize="12.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Border>
+        <Button Style="{StaticResource SecondaryButton}" HorizontalAlignment="Left" Padding="16,6" Click="OnDetailsClick"
+                Background="{DynamicResource AccentSoft}" BorderBrush="{DynamicResource AccentBorder}" Foreground="{DynamicResource Accent}"
+                AutomationProperties.Name="View details">
+          <TextBlock Text="View details" FontSize="12.5" FontWeight="SemiBold"/>
+        </Button>
+      </DockPanel>
+    </StackPanel>
+  </Border>
+</Window>

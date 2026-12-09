@@ -25,8 +25,16 @@ public sealed class RunningAppVm : ObservableObject
     /// <summary>The app the user is working in (its window has the focus) - highlighted in the panel.</summary>
     public bool IsActive => Windows.Any(w => string.Equals(w.State, "Active", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>The first (or only) window: the card's own Focus / Restore and more buttons act on it.</summary>
+    public WindowVm? First => Windows.FirstOrDefault();
+    /// <summary>Card subtitle: "Running (3 windows)" for a group, the window state for a single window.</summary>
+    public string Summary => Windows.Count > 1 ? $"Running ({Windows.Count} windows)" : First?.StateLabel ?? string.Empty;
+    /// <summary>"+ Open New" under the windows: a published app that may run another instance.</summary>
+    public bool CanOpenNew { get; init; }
+
     private bool _expanded;
-    public bool Expanded { get => _expanded; set => Set(ref _expanded, value); }
+    public bool Expanded { get => _expanded; set { if (Set(ref _expanded, value)) Raise(nameof(ShowWindows)); } }
+    public bool ShowWindows => HasMany && Expanded;
 
     /// <summary>Screen-reader name of the list item.</summary>
     public override string ToString() => $"{Name}, {StateSummary}";
@@ -38,6 +46,11 @@ public sealed class WindowVm
     public required string Title { get; init; }
     public required string State { get; init; }
     public bool IsMinimized => string.Equals(State, "Minimized", StringComparison.OrdinalIgnoreCase);
+    public bool IsActive => string.Equals(State, "Active", StringComparison.OrdinalIgnoreCase);
+    public string StateLabel => IsActive ? "Active (Foreground)" : IsMinimized ? "Minimized" : "Open";
+    /// <summary>Row button: a minimized window is restored, any other is brought to the front.</summary>
+    public string ActionText => IsMinimized ? "Restore" : "Focus";
+    public string ActionGlyph => IsMinimized ? "\uE923" : "\uE7F4";
     public ImageSource? Icon { get; init; }
     public string AppName { get; init; } = string.Empty;
 
@@ -54,6 +67,8 @@ public sealed class PublishedAppVm
     public string Name => App.Name;
     public string StateText => Running ? "Running" : "Open";
     public string StatusText => Running ? "Running" : "Ready";
+    /// <summary>All Apps row button: bring a running app to the front, else open it.</summary>
+    public string ActionText => Running ? "Focus" : "Open";
     public bool IsFolder => App.IsFolder;
 
     public override string ToString() => $"{Name}, {StateText}";
@@ -84,7 +99,11 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
     private readonly DispatcherTimer _windowPoll;
     private readonly CancellationTokenSource _cts = new();
     private readonly string _aiSession = Guid.NewGuid().ToString("N");
-    private readonly HashSet<string> _seenCriticalAlerts = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _seenAlerts = new(StringComparer.Ordinal);
+    private bool _alertsLoadedOnce;
+    /// <summary>Alerts made by the panel itself (e.g. "panel restored"): shown with the backend's, kept for this run.</summary>
+    private readonly List<AlertItem> _localAlerts = [];
+    private List<AlertItem> _remoteAlerts = [];
     private List<PublishedApp> _apps = [];
     private bool _loading;
 
@@ -239,6 +258,8 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
     public bool Busy { get => _busy; private set => Set(ref _busy, value); }
 
     public bool HasPublishedApps => PublishedApps.Count > 0;
+    /// <summary>Launcher users with nothing assigned see a hint instead of an empty Apps tab.</summary>
+    public bool ShowNoAppsHint => IsSeamless && !HasPublishedApps;
 
     private bool _seamless = SessionActions.IsSeamlessSession() || TsplusPanelHider.Instance.HasPanelWindow();
     /// <summary>
@@ -247,7 +268,7 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
     /// and folders are shown with Open, the TSPlus floating panel is replaced, and the panel cannot be
     /// closed for the session. In a full desktop session the Apps tab shows only what is running.
     /// </summary>
-    public bool IsSeamless { get => _seamless; private set { if (Set(ref _seamless, value)) { Raise(nameof(ShowLauncher)); Raise(nameof(AppsHeader)); Raise(nameof(AppsTip)); Raise(nameof(CanHideForSession)); UpdateTsplusHiding(); } } }
+    public bool IsSeamless { get => _seamless; private set { if (Set(ref _seamless, value)) { Raise(nameof(ShowLauncher)); Raise(nameof(AppsHeader)); Raise(nameof(AppsTip)); Raise(nameof(CanHideForSession)); Raise(nameof(ShowNoAppsHint)); UpdateTsplusHiding(); } } }
     public bool ShowLauncher => IsSeamless;
     public string AppsHeader => IsSeamless ? "YOUR APPS" : "RUNNING NOW";
     public string AppsTip => IsSeamless
@@ -257,6 +278,33 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
 
     /// <summary>Developer preview (Debug builds, --preview-launcher): show "Your Apps" in a desktop session.</summary>
     public static bool PreviewLauncher { get; set; }
+
+#if DEBUG
+    /// <summary>Developer preview (--demo-apps): programs installed on this machine as "Available apps". Never in Release.</summary>
+    public static bool PreviewApps { get; set; }
+
+    private static IEnumerable<PublishedApp> DemoApps()
+    {
+        var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        (string Name, string[] Paths)[] candidates =
+        [
+            ("Chrome", [Path.Combine(pf, @"Google\Chrome\Application\chrome.exe"), Path.Combine(pf86, @"Google\Chrome\Application\chrome.exe")]),
+            ("VS Code", [Path.Combine(local, @"Programs\Microsoft VS Code\Code.exe"), Path.Combine(pf, @"Microsoft VS Code\Code.exe")]),
+            ("Edge", [Path.Combine(pf86, @"Microsoft\Edge\Application\msedge.exe"), Path.Combine(pf, @"Microsoft\Edge\Application\msedge.exe")]),
+            ("Notepad", [Path.Combine(win, @"System32\notepad.exe")]),
+            ("Paint", [Path.Combine(win, @"System32\mspaint.exe")]),
+            ("Calculator", [Path.Combine(win, @"System32\calc.exe")]),
+        ];
+        foreach (var (name, paths) in candidates)
+        {
+            var exe = paths.FirstOrDefault(File.Exists);
+            if (exe is not null) yield return new PublishedApp { Id = "demo:" + name, Name = name, ExePath = exe };
+        }
+    }
+#endif
 
     private bool? _floatingPanelSeat; // TSPlus seat setting, read once
 
@@ -343,8 +391,8 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
     public string RunningAppsLabel => RunningApps.Count == 1 ? "1 App" : $"{RunningApps.Count} Apps";
     public bool HasAlerts => Alerts.Count > 0;
 
-    /// <summary>A new critical alert the panel should surface once (without stealing focus).</summary>
-    public event Action<AlertItem>? CriticalAlert;
+    /// <summary>A new alert to show once as a popup (never takes focus); it stays in the Alerts list.</summary>
+    public event Action<AlertItem>? NewAlert;
 
     /// <summary>The workspace is not enabled for this user/server: the panel should not show.</summary>
     public event Action<string>? WorkspaceUnavailable;
@@ -575,17 +623,35 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
         try
         {
             var r = await _api.GetAlertsAsync(_cts.Token);
-            Alerts.Clear();
-            foreach (var a in r.Items) Alerts.Add(a);
-            UnreadAlerts = r.Unread;
-            Raise(nameof(HasAlerts));
-            // Surface each NEW unread critical alert once; never repeat popups (§36, §45).
-            foreach (var a in r.Items.Where(a => a.IsCritical && !a.Read))
+            _remoteAlerts = r.Items.ToList();
+            ShowAlerts();
+            // Popup each NEW unread alert once, never repeated (§36, §45). At sign-in only critical ones pop up:
+            // older unread alerts wait quietly in the Alerts list instead of a burst of popups.
+            var first = !_alertsLoadedOnce;
+            _alertsLoadedOnce = true;
+            foreach (var a in r.Items.Where(a => !a.Read).OrderBy(a => a.CreatedAt ?? DateTimeOffset.MinValue))
             {
-                if (_seenCriticalAlerts.Add(a.Id)) CriticalAlert?.Invoke(a);
+                if (_seenAlerts.Add(a.Id) && (!first || a.IsCritical)) NewAlert?.Invoke(a);
             }
         }
         catch (WorkspaceApiException ex) { Log.Write($"alerts: {ex.Code}"); if (IsUnreachable(ex)) HandleOffline(ex); }
+    }
+
+    /// <summary>Adds an alert made by the panel itself, pops it up and keeps it in the Alerts list.</summary>
+    public void AddLocalAlert(AlertItem alert)
+    {
+        _localAlerts.Insert(0, alert);
+        _seenAlerts.Add(alert.Id);
+        ShowAlerts();
+        NewAlert?.Invoke(alert);
+    }
+
+    private void ShowAlerts()
+    {
+        Alerts.Clear();
+        foreach (var a in _localAlerts.Concat(_remoteAlerts).OrderByDescending(a => a.CreatedAt ?? DateTimeOffset.MinValue)) Alerts.Add(a);
+        UnreadAlerts = Alerts.Count(a => !a.Read);
+        Raise(nameof(HasAlerts));
     }
 
     /// <summary>
@@ -605,6 +671,9 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
             if (seen.Add($"{a.ExePath}|{a.StartupPath}|{a.Arguments}")) merged.Add(a);
         }
 
+#if DEBUG
+        if (PreviewApps) merged.AddRange(DemoApps().Where(a => seen.Add($"{a.ExePath}|{a.StartupPath}|{a.Arguments}")));
+#endif
         _apps = merged;
         RebuildPublished();
     }
@@ -620,6 +689,7 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
         }
 
         Raise(nameof(HasPublishedApps));
+        Raise(nameof(ShowNoAppsHint));
         UpdateTsplusHiding();
     }
 
@@ -645,6 +715,7 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
                     PublishedAppId = g.PublishedAppId,
                     Icon = icon,
                     Expanded = expanded.Contains(g.Key),
+                    CanOpenNew = CanOpenAnother(g.PublishedAppId, g.Windows.Count),
                     Windows = new ObservableCollection<WindowVm>(g.Windows.Select(w => new WindowVm
                     {
                         Handle = w.Handle,
@@ -665,6 +736,16 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
             Log.Error("refresh windows", ex);
         }
     }
+
+    /// <summary>Another instance is allowed for a published (non-folder) app below its instance limit.</summary>
+    private bool CanOpenAnother(string? publishedAppId, int open)
+    {
+        if (publishedAppId is null) return false;
+        var app = _apps.FirstOrDefault(a => a.Id == publishedAppId);
+        return app is not null && !app.IsFolder && (app.MaxInstances is not { } max || open < max);
+    }
+
+    public PublishedApp? FindPublishedApp(string? id) => id is null ? null : _apps.FirstOrDefault(a => a.Id == id);
 
     private static string StateText(WindowState2 s) => s switch
     {
@@ -739,6 +820,8 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
     {
         try
         {
+            foreach (var a in _localAlerts) a.Read = true; // the panel's own alerts: read even while offline
+            ShowAlerts();
             await _api.MarkAlertsReadAsync([], _cts.Token);
             await LoadAlertsAsync();
         }
