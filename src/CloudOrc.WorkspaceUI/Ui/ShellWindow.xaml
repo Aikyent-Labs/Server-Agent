@@ -241,6 +241,9 @@
                       <Border Style="{StaticResource AppCard}">
                         <StackPanel>
                           <DockPanel>
+                            <!-- close the app (every window of it); the app itself asks to save unsaved work -->
+                            <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE711;" ToolTip="Close"
+                                    Click="OnCloseGroupClick" Tag="{Binding}" AutomationProperties.Name="{Binding Name, StringFormat=Close {0}}"/>
                             <!-- one window: open (focus) it; several: expand / collapse the list -->
                             <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8A7;" ToolTip="Open (focus / restore)"
                                     Click="OnFocusGroupClick" Tag="{Binding}" AutomationProperties.Name="Focus"
@@ -297,6 +300,8 @@
                                 <Button Template="{StaticResource PlainClick}" Cursor="Hand" Click="OnFocusWindowClick" Tag="{Binding}"
                                         AutomationProperties.Name="{Binding Title, StringFormat=Open window {0}}">
                                 <DockPanel Margin="10,3,0,3" Background="Transparent">
+                                  <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE711;" ToolTip="Close this window"
+                                          Click="OnCloseWindowClick" Tag="{Binding}" AutomationProperties.Name="{Binding Title, StringFormat=Close window {0}}"/>
                                   <Button DockPanel.Dock="Right" Style="{StaticResource IconButton}" Content="&#xE8A7;" ToolTip="Open (focus / restore)"
                                           Click="OnFocusWindowClick" Tag="{Binding}" AutomationProperties.Name="Focus"/>
                                   <Image Source="{Binding Icon}" Width="18" Height="18" Margin="0,0,10,0" VerticalAlignment="Center"/>

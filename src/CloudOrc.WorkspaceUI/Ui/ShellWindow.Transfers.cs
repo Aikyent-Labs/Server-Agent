@@ -20,7 +20,15 @@ public partial class ShellWindow
     {
         TransfersList.ItemsSource = _transfers;
         _transfers.CollectionChanged += (_, _) => NoTransfersText.Visibility = _transfers.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _ = Task.Run(TransferEngine.BrowserFolder).ContinueWith(t =>
+        {
+            _browserSession = t.Result is not null;
+            if (_browserSession) Dispatcher.BeginInvoke(UpdateFilesCard);
+        }, TaskScheduler.Default);
     }
+
+    /// <summary>TSPlus HTML5 (browser) session: transfers go through the browser (\\tsclient\WebFile).</summary>
+    private bool _browserSession;
 
     /// <summary>Files tab opened: check the PC's drives and show the recent transfers (once).</summary>
     private async Task LoadTransfersAsync()
@@ -68,6 +76,21 @@ public partial class ShellWindow
     private async void OnUploadClick(object sender, RoutedEventArgs e)
     {
         var drives = await PcDrivesAsync();
+        var web = drives is null ? await Task.Run(TransferEngine.BrowserFolder) : null;
+        if (web is not null)
+        {
+            // Browser (HTML5) session: the browser uploads into \\tsclient\WebFile; the panel then moves the file
+            // into the workspace through the same policy check, scan and audit as a drive upload.
+            var uploaded = await Task.Run(() => { try { return Directory.EnumerateFiles(web).Any(); } catch { return false; } });
+            if (!uploaded)
+            {
+                ShowToast("First upload the file with your browser: use the upload button in the top menu of this browser window. Then click Upload from my PC again and choose it.");
+                return;
+            }
+
+            drives = [web];
+        }
+
         if (drives is null)
         {
             // Without shared drives the panel cannot read the PC (Windows keeps the PC's files out of the session).
@@ -116,7 +139,14 @@ public partial class ShellWindow
         var drives = await PcDrivesAsync();
         if (drives is null)
         {
-            // No shared drives: send the file as a one-time download link to the user's email instead.
+            var web = await Task.Run(TransferEngine.BrowserFolder);
+            if (web is not null)
+            {
+                await SaveToBrowserAsync(web);
+                return;
+            }
+
+            // No shared drives and not a browser session: send a one-time download link to the user's email.
             OnSendFileClick(sender, e);
             return;
         }
@@ -156,6 +186,37 @@ public partial class ShellWindow
         };
         _transfers.Insert(0, vm);
         await AuthorizeAndRunAsync(vm);
+    }
+
+    /// <summary>
+    /// Browser (HTML5) session: copy the chosen workspace file into \\tsclient\WebFile - the TSPlus web client
+    /// then offers it as a download in the user's own browser. No email. Same policy check and audit.
+    /// </summary>
+    private async Task SaveToBrowserAsync(string web)
+    {
+        var folder = await WorkspaceFolderAsync();
+        if (folder is null) return;
+        var pick = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Choose a file from your workspace to download to your PC",
+            CheckFileExists = true,
+            Multiselect = false,
+            InitialDirectory = folder
+        };
+        if (pick.ShowDialog(this) != true) return;
+
+        var name = Path.GetFileName(pick.FileName);
+        var vm = new TransferVm
+        {
+            Upload = false,
+            FileName = name,
+            SizeBytes = new FileInfo(pick.FileName).Length,
+            Source = pick.FileName,
+            Target = TransferEngine.UniqueTarget(web, name)
+        };
+        _transfers.Insert(0, vm);
+        await AuthorizeAndRunAsync(vm);
+        if (File.Exists(vm.Target)) ShowToast($"\"{name}\" is ready: your browser shows it in its file list - click it to save it on your PC.");
     }
 
     // ------------------------------------------------------------------ decide -> (step-up) -> copy

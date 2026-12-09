@@ -562,6 +562,8 @@ public partial class ShellWindow : Window
         FilesTitle.Text = filesOk ? "File transfer is allowed" : "File transfer is off";
         FilesDetail.Text = !filesOk
             ? caps.Files.Reason ?? "File transfer is turned off by your administrator."
+            : _browserSession
+                ? "Browser session: Save to my PC downloads straight to your browser. To upload, first use the upload button in this browser window's top menu, then click Upload from my PC."
             : caps.Files.DriveRedirection
                 ? "Upload files from your PC to your workspace, or save files from your workspace to your PC."
                 // No PC drive sharing: uploads cannot reach the PC; "Save to my PC" goes by email link.
@@ -700,15 +702,28 @@ public partial class ShellWindow : Window
         if (running is not null && running.Count == 1)
         {
             _c.FocusWindow(running.FirstHandle);
+            CollapseForApp();
             return;
         }
 
         if (running is not null) running.Expanded = true;
         _c.Launch(vm.App);
+        CollapseForApp();
+    }
+
+    /// <summary>
+    /// The user opened or switched to an app from the panel (e.g. Tally): close the big panel so the app is
+    /// not covered, and keep only the rail at the side. A pinned panel stays open.
+    /// </summary>
+    private void CollapseForApp()
+    {
+        if (_pinned || _mode != PanelMode.Expanded) return;
+        SetMode(RestMode);
     }
 
     private void OnFocusGroupClick(object sender, RoutedEventArgs e)
     {
+        e.Handled = true; // handled here: the card behind must not act on the same click
         if ((sender as FrameworkElement)?.Tag is not RunningAppVm vm) return;
         if (vm.HasMany && !vm.Expanded)
         {
@@ -717,6 +732,7 @@ public partial class ShellWindow : Window
         }
 
         _c.FocusWindow(vm.FirstHandle);
+        CollapseForApp();
     }
 
     /// <summary>Click anywhere on a Running Now card: one window -> bring it to the front; several -> show / hide them.</summary>
@@ -724,17 +740,25 @@ public partial class ShellWindow : Window
     {
         if ((sender as FrameworkElement)?.Tag is not RunningAppVm vm) return;
         if (vm.HasMany) vm.Expanded = !vm.Expanded;
-        else _c.FocusWindow(vm.FirstHandle);
+        else
+        {
+            _c.FocusWindow(vm.FirstHandle);
+            CollapseForApp();
+        }
     }
 
     private void OnExpandGroupClick(object sender, RoutedEventArgs e)
     {
+        e.Handled = true;
         if ((sender as FrameworkElement)?.Tag is RunningAppVm vm) vm.Expanded = !vm.Expanded;
     }
 
     private void OnFocusWindowClick(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is WindowVm w) _c.FocusWindow(w.Handle);
+        e.Handled = true; // the card behind must not toggle its window list again
+        if ((sender as FrameworkElement)?.Tag is not WindowVm w) return;
+        _c.FocusWindow(w.Handle);
+        CollapseForApp();
     }
 
     private void OnMinimizeWindowClick(object sender, RoutedEventArgs e)
@@ -742,9 +766,27 @@ public partial class ShellWindow : Window
         if ((sender as FrameworkElement)?.Tag is WindowVm w) _c.MinimizeWindow(w.Handle);
     }
 
+    /// <summary>X on a window row: asks that window to close (like its own X button, so it can ask to save).</summary>
     private void OnCloseWindowClick(object sender, RoutedEventArgs e)
     {
+        e.Handled = true; // the row / card behind the X must not focus the window being closed
         if ((sender as FrameworkElement)?.Tag is WindowVm w) _c.CloseWindow(w.Handle);
+    }
+
+    /// <summary>X on a Running Now card: closes the app. Several windows -> asks first, then closes them all.</summary>
+    private void OnCloseGroupClick(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as FrameworkElement)?.Tag is not RunningAppVm vm || vm.Count == 0) return;
+        var handles = vm.Windows.Select(w => w.Handle).ToList();
+        if (handles.Count == 1)
+        {
+            _c.CloseWindows(handles);
+            return;
+        }
+
+        Confirm($"Close {vm.Name}?", $"All {handles.Count} windows of {vm.Name} will be closed. If something is not saved, the app asks you first.",
+            "Close all", () => _c.CloseWindows(handles));
     }
 
     private void OnShowDesktopClick(object sender, RoutedEventArgs e)

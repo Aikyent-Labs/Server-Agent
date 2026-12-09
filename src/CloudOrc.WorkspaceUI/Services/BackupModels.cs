@@ -13,6 +13,8 @@ public sealed class BackupMe
     [JsonPropertyName("devices")] public int Devices { get; set; }
     [JsonPropertyName("hasBackupPlan")] public bool HasBackupPlan { get; set; } = true;
     [JsonPropertyName("isAdmin")] public bool IsAdmin { get; set; } = true;
+    /// <summary>Restore is for the subscription's admin login only; added users see Backup without it.</summary>
+    [JsonPropertyName("canRestore")] public bool CanRestore { get; set; }
     [JsonPropertyName("subscriptionId")] public string? SubscriptionId { get; set; }
     /// <summary>The signed-in subscription's own workspace folder on this server (D:\ORG\NAME-1234).</summary>
     [JsonPropertyName("workspaceRoot")] public string? WorkspaceRoot { get; set; }

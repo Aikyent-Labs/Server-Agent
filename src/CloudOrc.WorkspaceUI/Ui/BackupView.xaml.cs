@@ -31,6 +31,8 @@ public partial class BackupView : UserControl
     private BackupJob? _running;
     private List<RecoveryPoint> _points = [];
     private List<string> _myRoots = [];
+    /// <summary>Admin login: restore, stop a backup. Users added under the admin: status, backups, Back up now.</summary>
+    private bool _canRestore;
 
     public BackupView()
     {
@@ -137,7 +139,10 @@ public partial class BackupView : UserControl
         if (TabRestore.IsChecked == true) StartRestore(); else TabRestore.IsChecked = true;
     }
 
-    private void OnOpenRestoreClick(object sender, RoutedEventArgs e) => TabRestore.IsChecked = true;
+    private void OnOpenRestoreClick(object sender, RoutedEventArgs e)
+    {
+        if (_canRestore) TabRestore.IsChecked = true;
+    }
 
     // ================================================================== load + overview
 
@@ -151,16 +156,13 @@ public partial class BackupView : UserControl
         {
             // Like the portal: no Backup in the customer's plan = nothing to back up or restore here.
             var me = await _api.BackupMeAsync(ct);
-            if (!me.IsAdmin)
-            {
-                ShowNotSetUp("Backup for this workspace is managed by your account admin. Ask them if you need files back.",
-                    "Backup is managed by your admin");
-                return;
-            }
+            ApplyRights(me.IsAdmin && me.CanRestore);
 
             if (!me.HasBackupPlan)
             {
-                ShowNotSetUp("Your plan does not include Backup, so your files on this server are not backed up. Add Backup to your plan in the CloudOrc portal (Plans) to protect them.",
+                ShowNotSetUp(_canRestore
+                        ? "Your plan does not include Backup, so your files on this server are not backed up. Add Backup to your plan in the CloudOrc portal (Plans) to protect them."
+                        : "Your files on this server are not backed up. Ask your account admin to add Backup to the plan.",
                     "Backup is not in your plan");
                 return;
             }
@@ -169,14 +171,17 @@ public partial class BackupView : UserControl
             _env = envs.Environments.FirstOrDefault(e => e.EngineMode == "v2") ?? envs.Environments.FirstOrDefault();
             if (_env is null)
             {
-                ShowNotSetUp("Your data on this server is not being backed up yet. Turn on backup in the CloudOrc portal, or contact support.");
+                ShowNotSetUp(_canRestore
+                    ? "Your data on this server is not being backed up yet. Turn on backup in the CloudOrc portal, or contact support."
+                    : "Your data on this server is not being backed up yet. Ask your account admin to turn on backup.");
                 return;
             }
 
             var policyTask = _api.BackupPolicyAsync(_env.Id, ct);
             var jobsTask = _api.BackupJobsAsync(12, ct);
-            var restoresTask = _api.RestoresAsync(ct);
-            var pointsTask = _api.RecoveryPointsAsync(30, ct);
+            // Restores and recovery points (what is inside a backup) are the admin's only.
+            var restoresTask = _canRestore ? _api.RestoresAsync(ct) : Task.FromResult(new RestoresResponse());
+            var pointsTask = _canRestore ? _api.RecoveryPointsAsync(30, ct) : Task.FromResult(new RecoveryPointsResponse());
             var quotaTask = _api.BackupQuotaAsync(_env.SubscriptionId, ct);
             try { _policy = await policyTask; } catch (WorkspaceApiException ex) { Log.Write($"backup policy: {ex.Code}"); }
             var jobs = (await jobsTask).Jobs;
@@ -225,6 +230,22 @@ public partial class BackupView : UserControl
             LoadingText.Visibility = Visibility.Collapsed;
             _loading = false;
         }
+    }
+
+    /// <summary>Shows or hides everything about restore (and Stop) for this login.</summary>
+    private void ApplyRights(bool canRestore)
+    {
+        _canRestore = canRestore;
+        TabRestore.Visibility = canRestore ? Visibility.Visible : Visibility.Collapsed;
+        BkTabs.Columns = canRestore ? 3 : 2;
+        StopButton.Visibility = canRestore ? Visibility.Visible : Visibility.Collapsed;
+        if (!canRestore && TabRestore.IsChecked == true) TabOverview.IsChecked = true;
+        ListHint.Text = canRestore
+            ? "Open a backup to see what is in it and to restore from it."
+            : "Open a backup to see how it went. To get files back from a backup, ask your account admin.";
+        SettingsHint.Text = canRestore
+            ? "To change the folders or the backup time, use Backup in the CloudOrc portal."
+            : "The folders and the backup time are set by your account admin.";
     }
 
     private void ShowNotSetUp(string text, string title = "Backup is not set up for you yet")
@@ -455,7 +476,7 @@ public partial class BackupView : UserControl
         DetailReason.Visibility = reason is null ? Visibility.Collapsed : Visibility.Visible;
         DetailReason.Foreground = Tone(job.State == "FAILED" ? "bad" : "muted", soft: false);
 
-        if (point is not null)
+        if (point is not null && _canRestore)
         {
             DetailEvents.Visibility = Visibility.Collapsed;
             DetailHeading.Visibility = DetailHost.Visibility = Visibility.Visible;

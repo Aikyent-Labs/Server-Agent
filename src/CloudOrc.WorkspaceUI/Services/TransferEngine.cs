@@ -84,6 +84,18 @@ public static class TransferEngine
     public static bool IsPcPath(string? path) =>
         path is not null && path.StartsWith(@"\\tsclient\", StringComparison.OrdinalIgnoreCase) && path.Length > 12;
 
+    /// <summary>
+    /// TSPlus HTML5 (browser) session: the browser's transfer folder, \\tsclient\WebFile. A file copied into it
+    /// is offered by the TSPlus web client as a download in the user's browser; files the user uploads with
+    /// the browser's upload button land there. Null in any other session.
+    /// </summary>
+    public static string? BrowserFolder()
+    {
+        const string web = @"\\tsclient\WebFile";
+        try { return Directory.Exists(web) ? web : null; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+    }
+
     /// <summary>The PC drives shared into this session (Remote Desktop "Drives" redirection), e.g. \\tsclient\C.</summary>
     public static IReadOnlyList<string> PcDrives()
     {

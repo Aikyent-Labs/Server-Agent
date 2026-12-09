@@ -704,10 +704,15 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
         RefreshWindows();
     }
 
-    public void CloseWindow(IntPtr h)
+    public void CloseWindow(IntPtr h) => CloseWindows([h]);
+
+    /// <summary>Asks each window to close (WM_CLOSE, the same as its own X), then refreshes Running Now.</summary>
+    public void CloseWindows(IReadOnlyList<IntPtr> handles)
     {
-        WindowTracker.RequestClose(h);
+        foreach (var h in handles) WindowTracker.RequestClose(h);
         _ui.BeginInvoke(DispatcherPriority.Background, new Action(RefreshWindows));
+        // A window that asked "Save changes?" is still open: refresh again once the app has had time to close.
+        _ = Task.Delay(TimeSpan.FromSeconds(1.5)).ContinueWith(_ => _ui.BeginInvoke(DispatcherPriority.Background, new Action(RefreshWindows)), TaskScheduler.Default);
     }
 
     public async Task RunBackupAsync()
