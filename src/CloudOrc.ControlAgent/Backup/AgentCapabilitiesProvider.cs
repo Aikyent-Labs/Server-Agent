@@ -39,6 +39,11 @@ public sealed class AgentCapabilitiesProvider : IAgentCapabilitiesProvider
             caps.Add(AgentCapabilities.WorkspaceFallbackV1);
             // fast parallel, resumable file transfer for Explorer uploads (FileTransfer/FileFetchHandler)
             caps.Add(Agent.Contracts.FileTransfer.FileTransferCapabilities.FetchV1);
+            if (OperatingSystem.IsWindows())
+            {
+                // Drive Guard (DriveGuard/DriveGuardService): backend sends drive.guard.refresh, skips its own hide script.
+                caps.Add(Agent.Contracts.DriveGuard.DriveGuardCapabilities.GuardV1);
+            }
         }
 
         if (Directory.Exists(paths.UpdaterDirectory))

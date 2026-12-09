@@ -351,6 +351,19 @@ if (backendOptions.Enabled)
             builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.WatchdogGuard>();
             builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudOrc.ControlAgent.Workspace.WatchdogGuard>());
         }
+
+        // Drive Guard: every customer user sees exactly C: + one allowed drive in Tally (policy from CloudOrc,
+        // checked at sign-in, every ~90 s and by the Tally launcher through its own pipe).
+        if (OperatingSystem.IsWindows())
+        {
+            builder.Services.AddSingleton(_ => new CloudOrc.ControlAgent.DriveGuard.DriveGuardStorage());
+            builder.Services.AddSingleton<CloudOrc.ControlAgent.DriveGuard.IDriveGuardPlatform, CloudOrc.ControlAgent.DriveGuard.WindowsDriveGuardPlatform>();
+            builder.Services.AddSingleton<CloudOrc.ControlAgent.DriveGuard.DriveGuardEngine>();
+            builder.Services.AddSingleton<CloudOrc.ControlAgent.DriveGuard.DriveGuardService>();
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudOrc.ControlAgent.DriveGuard.DriveGuardService>());
+            builder.Services.AddHostedService<CloudOrc.ControlAgent.DriveGuard.DriveGuardPipeServer>();
+            builder.Services.AddSingleton<ITypedCommandHandler, CloudOrc.ControlAgent.DriveGuard.DriveGuardRefreshHandler>();
+        }
     }
 
     // ---- Durable outbox delivery (§11 at-least-once) + updater result reporting (§13).
