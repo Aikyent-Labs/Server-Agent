@@ -56,6 +56,9 @@ public sealed class DriveGuardService(
     /// <summary>drive.guard.refresh: fetch the policy and run a full round now.</summary>
     public void RequestRefresh()
     {
+        // "Check now" / policy change: report every user again, not only the ones that changed - CloudOrc may have
+        // lost its copy (backend restart before migration 0502, new admin view).
+        lock (_lastUserSignature) { _lastUserSignature.Clear(); }
         _refreshRequested = true;
         try { _wake.Release(); } catch (SemaphoreFullException) { /* already requested */ }
     }
