@@ -53,34 +53,35 @@
       <Grid>
         <DockPanel>
           <!-- Header -->
-          <Border DockPanel.Dock="Top" Padding="16,12,8,10" Background="{DynamicResource HeaderBg}" CornerRadius="18,18,0,0"
+          <Border DockPanel.Dock="Top" Padding="16,10,8,10" MinHeight="64" Background="{DynamicResource HeaderBg}" CornerRadius="18,18,0,0"
                   BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
             <DockPanel>
-              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="PinButton" Visibility="Collapsed" Style="{StaticResource IconButton}" Click="OnPinClick" Content="&#xE718;"
                         ToolTip="Pin panel" AutomationProperties.Name="Pin panel"/>
                 <Button Style="{StaticResource IconButton}" Click="OnCollapseClick" Content="&#xE711;"
                         ToolTip="Hide (Esc)" AutomationProperties.Name="Hide panel"/>
               </StackPanel>
-              <StackPanel Orientation="Horizontal">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <!-- No partner logo: rounded CloudOrc tile + brand name -->
                 <Border Width="38" Height="38" CornerRadius="10" Background="{DynamicResource AccentSoft}" Margin="0,0,12,0" VerticalAlignment="Center"
                         Visibility="{Binding Logo, Converter={StaticResource NullToVis}, ConverterParameter=invert}">
                   <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE753;" FontSize="20" Foreground="{DynamicResource Accent}"
                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
                 </Border>
-                <StackPanel>
+                <StackPanel VerticalAlignment="Center">
                   <!-- Partner logo (white label): shown like the portal header - the logo carries the name -->
                   <StackPanel Orientation="Horizontal">
-                    <Image Source="{Binding Logo}" Height="34" MaxWidth="210" HorizontalAlignment="Left" Stretch="Uniform"
-                           RenderOptions.BitmapScalingMode="HighQuality" ToolTip="{Binding BrandName}"
+                    <Image Source="{Binding Logo}" Height="44" MaxWidth="260" HorizontalAlignment="Left" VerticalAlignment="Center" Stretch="Uniform"
+                           SnapsToDevicePixels="True" RenderOptions.BitmapScalingMode="HighQuality" ToolTip="{Binding BrandName}"
                            Visibility="{Binding Logo, Converter={StaticResource NullToVis}}"/>
                     <TextBlock Text="{Binding BrandName}" FontSize="17" FontWeight="Bold" VerticalAlignment="Center"
                                Visibility="{Binding Logo, Converter={StaticResource NullToVis}, ConverterParameter=invert}"/>
                     <Rectangle Width="1" Height="18" Fill="{DynamicResource ControlBorder}" Margin="12,0" VerticalAlignment="Center" Visibility="Collapsed"/>
                     <TextBlock x:Name="HeaderTab" Text="Apps" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Visibility="Collapsed"/>
                   </StackPanel>
-                  <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                  <!-- Connection status is shown in the footer only (owner, 11 Dec): the header carries just the logo. -->
+                  <StackPanel Orientation="Horizontal" Margin="0,2,0,0" Visibility="Collapsed">
                     <Ellipse x:Name="HeaderDot" Width="8" Height="8" Fill="{DynamicResource Ok}" Margin="0,0,6,0" VerticalAlignment="Center"/>
                     <TextBlock Style="{StaticResource Small}" Text="{Binding ConnectionText}"/>
                   </StackPanel>
