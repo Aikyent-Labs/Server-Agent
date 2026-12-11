@@ -297,7 +297,23 @@ public static class TsplusAppSource
 
         // The logon token is a snapshot: CloudOrc adds a seat to its folder access groups after sign-in, and
         // TSPlus checks membership live - so do the same (local groups of this account, now).
-        foreach (var g in LiveLocalGroups(Environment.UserName))
+        // Removals too: a local group the seat was taken OUT of after sign-in stays in the token, so the panel
+        // kept showing that group's apps (another subscription's Tally) until the next sign-in. When the live
+        // list could be read, it alone decides this machine's groups; other domains (NT AUTHORITY, ...) stay.
+        var live = LiveLocalGroups(Environment.UserName);
+        if (live.Count > 0)
+        {
+            var machine = Environment.MachineName;
+            names.RemoveAll(n =>
+            {
+                var slash = n.IndexOf('\\');
+                var domain = slash > 0 ? n[..slash] : string.Empty;
+                return string.Equals(domain, machine, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(domain, "BUILTIN", StringComparison.OrdinalIgnoreCase);
+            });
+        }
+
+        foreach (var g in live)
         {
             if (!names.Contains(g, StringComparer.OrdinalIgnoreCase)) names.Add(g);
         }

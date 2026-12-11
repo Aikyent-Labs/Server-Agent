@@ -478,7 +478,8 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
             _firstLoadDone = true;
             UpdateTsplusHiding();
             await Task.WhenAll(LoadAppsAsync(), LoadCapsAsync(), LoadBackupAsync(), LoadAlertsAsync());
-            LocalCache.Save(Context, _apps);
+            // Only CloudOrc-published apps are cached; TSPlus apps are re-read from AppControl.ini every start.
+            LocalCache.Save(Context, _apps.Where(a => !a.Id.StartsWith(TsplusAppSource.IdPrefix, StringComparison.Ordinal)).ToList());
             return true;
         }
         finally
@@ -666,7 +667,11 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
         _appsKnown = true;
         var merged = new List<PublishedApp>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var a in TsplusAppSource.ForCurrentUser().Concat(apps ?? []))
+        // TSPlus apps always come fresh from AppControl.ini. A cache written by an older panel also holds the
+        // TSPlus entries of the LAST session; merging those showed apps the user no longer has (e.g. 3 Tally)
+        // until CloudOrc's answer replaced the list a moment later.
+        var backendApps = (apps ?? []).Where(a => !(a.Id ?? string.Empty).StartsWith(TsplusAppSource.IdPrefix, StringComparison.Ordinal));
+        foreach (var a in TsplusAppSource.ForCurrentUser().Concat(backendApps))
         {
             if (seen.Add($"{a.ExePath}|{a.StartupPath}|{a.Arguments}")) merged.Add(a);
         }
