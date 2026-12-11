@@ -19,15 +19,16 @@ public static class PanelLayout
 {
     public const double HandleWidth = 10;
     public const double HandleHeight = 96;
-    public const double RailWidth = 66;
+    public const double RailWidth = 56;
     public const double PanelWidth = 390;
     public const double Margin = 8;
     /// <summary>Open panel height (owner: a little taller than the rail, not the whole screen); longer content scrolls.</summary>
-    public const double MaxExpandedHeight = 640;
+    public const double MaxExpandedHeight = 540;
     public const double EdgeGap = 6;
 
     /// <summary>Logo + rail items + the hide/keep arrow at the bottom (it was cut off before) + padding.</summary>
-    public static double RailHeight(int itemCount) => 64 + (itemCount + 1) * 54 + 12;
+    public const double RailItemHeight = 46;
+    public static double RailHeight(int itemCount) => 58 + (itemCount + 1) * RailItemHeight + 12;
 
     public static Rect Compute(Rect workArea, PanelMode mode, bool leftSide, int railItemCount)
     {

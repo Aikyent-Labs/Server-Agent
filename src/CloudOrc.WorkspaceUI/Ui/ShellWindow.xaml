@@ -25,25 +25,25 @@
     </Border>
 
     <!-- ============================ ICON RAIL (light, design 9 Dec 2026) ============================ -->
-    <Border x:Name="Rail" Grid.Column="1" Width="66" Background="{DynamicResource RailBg}" BorderBrush="{DynamicResource RailBorder}"
+    <Border x:Name="Rail" Grid.Column="1" Width="56" Background="{DynamicResource RailBg}" BorderBrush="{DynamicResource RailBorder}"
             BorderThickness="1" CornerRadius="20" Visibility="Collapsed">
       <DockPanel LastChildFill="False" Margin="0,8">
-        <Button x:Name="LogoButton" DockPanel.Dock="Top" Style="{StaticResource RailButton}" Height="46" Click="OnLogoClick"
+        <Button x:Name="LogoButton" DockPanel.Dock="Top" Style="{StaticResource RailButton}" Height="40" Click="OnLogoClick"
                 ToolTip="{Binding BrandName}" AutomationProperties.Name="CloudOrc home">
           <Grid>
-            <TextBlock Style="{StaticResource Icon}" Text="&#xE753;" FontSize="24" Foreground="{DynamicResource RailLogo}"/>
+            <TextBlock Style="{StaticResource Icon}" Text="&#xE753;" FontSize="20" Foreground="{DynamicResource RailLogo}"/>
             <Ellipse Width="9" Height="9" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-4,-2"
                      x:Name="ConnDot" Fill="{DynamicResource Ok}" Stroke="{DynamicResource RailBg}" StrokeThickness="1.5"/>
           </Grid>
         </Button>
-        <Rectangle DockPanel.Dock="Top" Height="1" Fill="{DynamicResource RailDivider}" Margin="14,4,14,6"/>
+        <Rectangle DockPanel.Dock="Top" Height="1" Fill="{DynamicResource RailDivider}" Margin="10,4,10,6"/>
         <StackPanel x:Name="RailItemsHost" DockPanel.Dock="Top"/>
         <!-- Hide the rail to the screen edge (like the TSPlus panel's arrow). Click the edge handle to bring it back. -->
-        <Button x:Name="HideRailButton" DockPanel.Dock="Bottom" Style="{StaticResource RailButton}" Height="38" Click="OnHideRailClick"
+        <Button x:Name="HideRailButton" DockPanel.Dock="Bottom" Style="{StaticResource RailButton}" Height="34" Click="OnHideRailClick"
                 ToolTip="Hide to the edge (click the edge to show again)" AutomationProperties.Name="Hide to edge">
-          <TextBlock x:Name="HideRailGlyph" Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="15"/>
+          <TextBlock x:Name="HideRailGlyph" Style="{StaticResource Icon}" Text="&#xE76C;" FontSize="13"/>
         </Button>
-        <Rectangle DockPanel.Dock="Bottom" Height="1" Fill="{DynamicResource RailDivider}" Margin="14,4"/>
+        <Rectangle DockPanel.Dock="Bottom" Height="1" Fill="{DynamicResource RailDivider}" Margin="10,4"/>
       </DockPanel>
     </Border>
 
@@ -53,7 +53,7 @@
       <Grid>
         <DockPanel>
           <!-- Header -->
-          <Border DockPanel.Dock="Top" Padding="16,12,8,10" Background="{DynamicResource PanelBg}" CornerRadius="18,18,0,0"
+          <Border DockPanel.Dock="Top" Padding="16,12,8,10" Background="{DynamicResource HeaderBg}" CornerRadius="18,18,0,0"
                   BorderBrush="{DynamicResource Border}" BorderThickness="0,0,0,1">
             <DockPanel>
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
@@ -72,13 +72,13 @@
                 <StackPanel>
                   <!-- Partner logo (white label): shown like the portal header - the logo carries the name -->
                   <StackPanel Orientation="Horizontal">
-                    <Image Source="{Binding Logo}" Height="30" MaxWidth="190" HorizontalAlignment="Left" Stretch="Uniform"
+                    <Image Source="{Binding Logo}" Height="34" MaxWidth="210" HorizontalAlignment="Left" Stretch="Uniform"
                            RenderOptions.BitmapScalingMode="HighQuality" ToolTip="{Binding BrandName}"
                            Visibility="{Binding Logo, Converter={StaticResource NullToVis}}"/>
                     <TextBlock Text="{Binding BrandName}" FontSize="17" FontWeight="Bold" VerticalAlignment="Center"
                                Visibility="{Binding Logo, Converter={StaticResource NullToVis}, ConverterParameter=invert}"/>
-                    <Rectangle Width="1" Height="18" Fill="{DynamicResource ControlBorder}" Margin="12,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="HeaderTab" Text="Apps" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <Rectangle Width="1" Height="18" Fill="{DynamicResource ControlBorder}" Margin="12,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    <TextBlock x:Name="HeaderTab" Text="Apps" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Visibility="Collapsed"/>
                   </StackPanel>
                   <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
                     <Ellipse x:Name="HeaderDot" Width="8" Height="8" Fill="{DynamicResource Ok}" Margin="0,0,6,0" VerticalAlignment="Center"/>
@@ -192,6 +192,10 @@
                     <Setter Property="Margin" Value="6,0,0,0"/>
                     <Setter Property="VerticalAlignment" Value="Center"/>
                     <Style.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="Background" Value="{DynamicResource ActiveBg}"/>
+                        <Setter Property="BorderBrush" Value="{DynamicResource ActiveBorder}"/>
+                      </Trigger>
                       <DataTrigger Binding="{Binding IsActive}" Value="True">
                         <Setter Property="Background" Value="{DynamicResource Accent}"/>
                         <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
@@ -206,6 +210,12 @@
                     <Setter Property="Margin" Value="6,0,0,0"/>
                     <Setter Property="VerticalAlignment" Value="Center"/>
                     <Setter Property="ToolTip" Value="More"/>
+                    <Style.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True">
+                        <Setter Property="Background" Value="{DynamicResource ActiveBg}"/>
+                        <Setter Property="BorderBrush" Value="{DynamicResource ActiveBorder}"/>
+                      </Trigger>
+                    </Style.Triggers>
                   </Style>
                   <!-- One app in the Running list: an opened group gets a light blue box around its windows. -->
                   <Style x:Key="GroupBox" TargetType="Border">
@@ -218,6 +228,10 @@
                       <Trigger Property="IsMouseOver" Value="True">
                         <Setter Property="Background" Value="{DynamicResource GroupBg}"/>
                       </Trigger>
+                      <DataTrigger Binding="{Binding IsActive}" Value="True">
+                        <Setter Property="Background" Value="{DynamicResource ActiveBg}"/>
+                        <Setter Property="BorderBrush" Value="{DynamicResource ActiveBorder}"/>
+                      </DataTrigger>
                       <DataTrigger Binding="{Binding ShowWindows}" Value="True">
                         <Setter Property="Background" Value="{DynamicResource GroupBg}"/>
                         <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
@@ -237,8 +251,8 @@
                         <Setter Property="Background" Value="{DynamicResource PanelBg}"/>
                       </Trigger>
                       <DataTrigger Binding="{Binding IsActive}" Value="True">
-                        <Setter Property="Background" Value="{DynamicResource AccentSoft}"/>
-                        <Setter Property="BorderBrush" Value="{DynamicResource AccentBorder}"/>
+                        <Setter Property="Background" Value="{DynamicResource ActiveBg}"/>
+                        <Setter Property="BorderBrush" Value="{DynamicResource ActiveBorder}"/>
                       </DataTrigger>
                     </Style.Triggers>
                   </Style>
@@ -263,7 +277,7 @@
                             </Trigger>
                             <Trigger Property="Tag" Value="selected">
                               <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Accent}"/>
-                              <Setter TargetName="Txt" Property="Foreground" Value="{DynamicResource Fg}"/>
+                              <Setter TargetName="Txt" Property="Foreground" Value="{DynamicResource Accent}"/>
                             </Trigger>
                           </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -310,7 +324,7 @@
                   </DockPanel>
                   <TextBlock Style="{StaticResource Small}" Margin="0,0,0,10" Text="No application windows are open. Open one from Available apps below."
                              Visibility="{Binding HasRunningApps, Converter={StaticResource InverseBoolToVis}}"/>
-                  <Border Background="{DynamicResource PanelBg}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="12" Padding="6"
+                  <Border Background="{DynamicResource CardBg}" BorderBrush="{DynamicResource Border}" BorderThickness="1" CornerRadius="12" Padding="6"
                           Visibility="{Binding HasRunningApps, Converter={StaticResource BoolToVis}}">
                     <ItemsControl x:Name="RunningList" AlternationCount="1000">
                       <ItemsControl.ItemTemplate>
@@ -457,7 +471,7 @@
                   <StackPanel Visibility="{Binding HasPublishedApps, Converter={StaticResource BoolToVis}}">
                     <DockPanel Margin="0,16,0,10">
                       <Button DockPanel.Dock="Right" Style="{StaticResource LinkButton}" Content="View all" Click="OnAllAppsClick"/>
-                      <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8A9;" FontSize="14" Foreground="{DynamicResource Fg}" Margin="0,1,10,0" VerticalAlignment="Center"/>
+                      <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8A9;" FontSize="14" Foreground="{DynamicResource Accent}" Margin="0,1,10,0" VerticalAlignment="Center"/>
                       <TextBlock FontSize="15.5" FontWeight="Bold" VerticalAlignment="Center" Text="{Binding PublishedApps.Count, StringFormat=Available apps ({0})}"/>
                     </DockPanel>
                     <!-- Icon tiles, four per row: click a tile to open the app / folder (or bring it to the front). -->
@@ -473,7 +487,7 @@
                                   AutomationProperties.Name="{Binding Name, StringFormat=Open {0}}">
                             <Button.Template>
                               <ControlTemplate TargetType="Button">
-                                <Border x:Name="Tile" Background="{DynamicResource PanelBg}" BorderBrush="{DynamicResource Border}" BorderThickness="1"
+                                <Border x:Name="Tile" Background="{DynamicResource PanelBg}" BorderBrush="{DynamicResource TileBorder}" BorderThickness="1"
                                         CornerRadius="10" Padding="2,10,2,8">
                                   <ContentPresenter/>
                                 </Border>

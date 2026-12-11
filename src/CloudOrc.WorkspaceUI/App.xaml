@@ -20,6 +20,16 @@
       <SolidColorBrush x:Key="PanelBg" Color="#FFFFFF"/>
       <SolidColorBrush x:Key="SurfaceBg" Color="#FFFFFF"/>
       <SolidColorBrush x:Key="GroupBg" Color="#F6F9FE"/>
+      <!-- Colour pass 11 Dec 2026 (manager: panel looked too plain) -->
+      <!-- 11 Dec (later): toned down - white buttons, only a very light blue on the active row / header. -->
+      <SolidColorBrush x:Key="CardBg" Color="#FBFCFF"/>
+      <SolidColorBrush x:Key="TileBorder" Color="#E3EAF4"/>
+      <SolidColorBrush x:Key="ActiveBg" Color="#F2F7FF"/>
+      <SolidColorBrush x:Key="ActiveBorder" Color="#D9E6FB"/>
+      <LinearGradientBrush x:Key="HeaderBg" StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Color="#F3F8FF" Offset="0"/>
+        <GradientStop Color="#FFFFFF" Offset="1"/>
+      </LinearGradientBrush>
       <SolidColorBrush x:Key="Fg" Color="#0F172A"/>
       <SolidColorBrush x:Key="Muted" Color="#64748B"/>
       <SolidColorBrush x:Key="Border" Color="#E3EAF4"/>
@@ -98,8 +108,8 @@
       <Style x:Key="RailButton" TargetType="Button">
         <Setter Property="Foreground" Value="{DynamicResource RailFg}"/>
         <Setter Property="Background" Value="Transparent"/>
-        <Setter Property="Width" Value="52"/>
-        <Setter Property="Height" Value="52"/>
+        <Setter Property="Width" Value="44"/>
+        <Setter Property="Height" Value="44"/>
         <Setter Property="Margin" Value="0,1"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="FocusVisualStyle" Value="{StaticResource RailFocusRing}"/>

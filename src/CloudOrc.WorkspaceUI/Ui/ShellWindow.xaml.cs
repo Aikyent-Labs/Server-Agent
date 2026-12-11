@@ -85,6 +85,7 @@ public partial class ShellWindow : Window
 
         _c.PropertyChanged += OnControllerChanged;
         _c.Toast += ShowToast;
+        _c.ClickedAway += OnClickedAway;
         BackupPane.Attach(_c.Api, ShowToast);
         InitTransfers();
         _c.NewAlert += ShowAlertPopup;
@@ -208,7 +209,23 @@ public partial class ShellWindow : Window
         }
 
         _leftAt = IsMouseOver ? DateTime.MaxValue : DateTime.UtcNow;
+        if (mode == PanelMode.Expanded) _expandedAt = DateTime.UtcNow;
         QueueShape();
+    }
+
+    private DateTime _expandedAt = DateTime.MinValue;
+
+    /// <summary>
+    /// Click outside the open panel (another app, another screen, the desktop): the panel folds back and only
+    /// the rail stays, like a flyout. Not while pinned, while a question (confirm / OTP) waits for an answer,
+    /// or in the first moment after opening (opening from a shortcut can move the foreground once).
+    /// </summary>
+    private void OnClickedAway()
+    {
+        if (_mode != PanelMode.Expanded || _pinned) return;
+        if (ConfirmOverlay.Visibility == Visibility.Visible || OtpOverlay.Visibility == Visibility.Visible) return;
+        if (DateTime.UtcNow - _expandedAt < TimeSpan.FromMilliseconds(600)) return;
+        SetMode(RestMode);
     }
 
     /// <summary>
@@ -300,7 +317,7 @@ public partial class ShellWindow : Window
     private void CheckAutoHide()
     {
         if (_mode == RestMode || _mode == PanelMode.Handle) return;
-        // The open panel stays open until the user closes it (X, Esc, the rail arrow or the hotkey).
+        // The open panel has no idle timer: it closes on X, Esc, the rail arrow, the hotkey or a click outside it (OnClickedAway).
         if (_mode == PanelMode.Expanded) return;
         var critical = _criticalUntil is { } until && DateTime.UtcNow < until;
         var idle = _leftAt == DateTime.MaxValue ? TimeSpan.Zero : DateTime.UtcNow - _leftAt;
@@ -353,9 +370,9 @@ public partial class ShellWindow : Window
         {
             if (item == "more") continue; // removed from the panel; older backends still list it
             if (!RailDefs.TryGetValue(item, out var def)) continue;
-            var glyph = new TextBlock { Text = def.Glyph, Style = (Style)FindResource("Icon"), FontSize = 17 };
+            var glyph = new TextBlock { Text = def.Glyph, Style = (Style)FindResource("Icon"), FontSize = 14 };
             glyph.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
-            var label = new TextBlock { Text = def.Label, FontSize = 10, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.NoWrap };
+            var label = new TextBlock { Text = def.Label, FontSize = 9, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 1, 0, 0), TextWrapping = TextWrapping.NoWrap };
             label.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
             var stack = new StackPanel();
             stack.Children.Add(glyph);
@@ -394,9 +411,9 @@ public partial class ShellWindow : Window
 
     private Button BuildLogoutButton()
     {
-        var glyph = new TextBlock { Text = "\uE7E8", Style = (Style)FindResource("Icon"), FontSize = 17 }; // power
+        var glyph = new TextBlock { Text = "\uE7E8", Style = (Style)FindResource("Icon"), FontSize = 14 }; // power
         glyph.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
-        var label = new TextBlock { Text = "Log out", FontSize = 10, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.NoWrap };
+        var label = new TextBlock { Text = "Log out", FontSize = 9, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 1, 0, 0), TextWrapping = TextWrapping.NoWrap };
         label.SetBinding(TextBlock.ForegroundProperty, new System.Windows.Data.Binding("Foreground") { RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(Button), 1) });
         var stack = new StackPanel();
         stack.Children.Add(glyph);
@@ -873,6 +890,19 @@ public partial class ShellWindow : Window
         e.Handled = true; // the card / row behind must not act on the same click
         if (sender is not FrameworkElement button || button.Tag is not WindowVm w) return;
         var menu = new ContextMenu { PlacementTarget = button, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        if (_c.CanOpenNewWindow(w, out var limitReached))
+        {
+            var openNew = new MenuItem
+            {
+                Header = limitReached ? "Open new window (limit reached)" : "Open new window",
+                IsEnabled = !limitReached,
+                Icon = new TextBlock { Text = "\uE710", FontFamily = (FontFamily)FindResource("IconFont"), FontSize = 12, Foreground = (Brush)FindResource("Accent") }
+            };
+            openNew.Click += (_, _) => { _c.OpenNewWindow(w); CollapseForApp(); };
+            menu.Items.Add(openNew);
+            menu.Items.Add(new Separator());
+        }
+
         if (!w.IsMinimized)
         {
             var minimize = new MenuItem { Header = "Minimize" };

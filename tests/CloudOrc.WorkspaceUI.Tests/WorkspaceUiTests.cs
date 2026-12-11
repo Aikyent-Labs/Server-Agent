@@ -116,7 +116,7 @@ public class PanelLayoutTests
         var r = PanelLayout.Compute(WorkArea, PanelMode.Rail, leftSide: false, railItemCount: 8);
         Assert.Equal(1920 - PanelLayout.RailWidth - PanelLayout.EdgeGap, r.Left);
         Assert.Equal(PanelLayout.RailHeight(8), r.Height);
-        Assert.True(PanelLayout.RailHeight(8) >= 64 + 9 * 54); // logo + 8 items + the arrow
+        Assert.True(PanelLayout.RailHeight(8) >= 58 + 9 * PanelLayout.RailItemHeight); // logo + 8 items + the arrow
     }
 }
 

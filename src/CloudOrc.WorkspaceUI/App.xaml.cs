@@ -292,6 +292,11 @@ public partial class App : Application
         Resources["RailDanger"] = SystemColors.WindowTextBrush;
         Resources["PanelBorder"] = SystemColors.WindowTextBrush;
         Resources["GroupBg"] = SystemColors.WindowBrush;
+        Resources["CardBg"] = SystemColors.WindowBrush;
+        Resources["HeaderBg"] = SystemColors.WindowBrush;
+        Resources["TileBorder"] = SystemColors.WindowTextBrush;
+        Resources["ActiveBg"] = SystemColors.WindowBrush;
+        Resources["ActiveBorder"] = SystemColors.WindowTextBrush;
         Resources["PanelBg"] = SystemColors.WindowBrush;
         Resources["SurfaceBg"] = SystemColors.WindowBrush;
         Resources["Fg"] = SystemColors.WindowTextBrush;

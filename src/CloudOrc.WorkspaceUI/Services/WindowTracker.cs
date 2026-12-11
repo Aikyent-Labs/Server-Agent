@@ -26,6 +26,10 @@ public sealed class WindowTracker : IDisposable
     /// <summary>Raised (on the UI thread that created the tracker) when another app becomes foreground.</summary>
     public event Action? WindowsChanged;
 
+    /// <summary>Raised when ANY window outside the panel (an app, the desktop, the taskbar) takes the foreground:
+    /// the user clicked away, so an open panel folds back to its rail.</summary>
+    public event Action? ForegroundLeftPanel;
+
     /// <summary>The last foreground window that was not the panel itself — that is the user's "active" app.</summary>
     public IntPtr LastActiveWindow => _lastForeign;
 
@@ -97,7 +101,9 @@ public sealed class WindowTracker : IDisposable
 
     private void OnForegroundChanged(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
     {
-        if (hwnd == IntPtr.Zero || IsOwn(hwnd) || !IsCandidate(hwnd)) return;
+        if (hwnd == IntPtr.Zero || IsOwn(hwnd)) return;
+        ForegroundLeftPanel?.Invoke();
+        if (!IsCandidate(hwnd)) return;
         _lastForeign = hwnd;
         WindowsChanged?.Invoke();
     }

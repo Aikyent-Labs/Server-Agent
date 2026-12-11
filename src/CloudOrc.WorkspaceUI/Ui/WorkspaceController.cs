@@ -53,6 +53,11 @@ public sealed class WindowVm
     public string ActionGlyph => IsMinimized ? "\uE923" : "\uE7F4";
     public ImageSource? Icon { get; init; }
     public string AppName { get; init; } = string.Empty;
+    /// <summary>The published app this window belongs to ("..." → Open new window starts another one).</summary>
+    public string? PublishedAppId { get; init; }
+    /// <summary>Executable of this window: an app that is not published (e.g. Explorer) is opened again from it.</summary>
+    public string? ExePath { get; init; }
+    public bool CanOpenNew { get; init; }
 
     public override string ToString() => $"{AppName}: {Title}, {State}";
 }
@@ -115,6 +120,7 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
         _stateFile = stateFile;
         _ui = ui;
         _windows.WindowsChanged += () => _ui.BeginInvoke(RefreshWindows);
+        _windows.ForegroundLeftPanel += () => _ui.BeginInvoke(() => ClickedAway?.Invoke());
 
         _heartbeat = new DispatcherTimer(DispatcherPriority.Background, ui) { Interval = TimeSpan.FromSeconds(15) };
         _heartbeat.Tick += async (_, _) => await HeartbeatAsync();
@@ -399,6 +405,8 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
 
     /// <summary>Short non-modal message ("Ticket SUP-123 created").</summary>
     public event Action<string>? Toast;
+    /// <summary>Another window (or the desktop) became foreground: the user clicked outside the panel.</summary>
+    public event Action? ClickedAway;
 
     /// <summary>CloudOrc asked this panel to restart (workspace.ui.restart).</summary>
     public event Action? RestartRequested;
@@ -722,7 +730,10 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
                         Title = WindowGrouping.InstanceTitle(w.Title, g.Name),
                         State = StateText(w.State),
                         Icon = icon,
-                        AppName = g.Name
+                        AppName = g.Name,
+                        PublishedAppId = g.PublishedAppId,
+                        ExePath = w.ExePath ?? g.ExePath,
+                        CanOpenNew = CanOpenAnother(g.PublishedAppId, g.Windows.Count)
                     }))
                 });
             }
@@ -743,6 +754,42 @@ public sealed class WorkspaceController : ObservableObject, IDisposable
         if (publishedAppId is null) return false;
         var app = _apps.FirstOrDefault(a => a.Id == publishedAppId);
         return app is not null && !app.IsFolder && (app.MaxInstances is not { } max || open < max);
+    }
+
+    /// <summary>"..." → Open new window: false when there is nothing to start, or the app's instance limit is reached.</summary>
+    public bool CanOpenNewWindow(WindowVm w, out bool limitReached)
+    {
+        limitReached = false;
+        if (FindPublishedApp(w.PublishedAppId) is { } app)
+        {
+            limitReached = !app.IsFolder && !w.CanOpenNew;
+            return true;
+        }
+
+        return !string.IsNullOrWhiteSpace(w.ExePath) && System.IO.File.Exists(w.ExePath);
+    }
+
+    /// <summary>Starts another window of the app: a published app goes through the normal launch (audit, limits),
+    /// any other app (e.g. Explorer) is started again from its own executable.</summary>
+    public void OpenNewWindow(WindowVm w)
+    {
+        if (FindPublishedApp(w.PublishedAppId) is { } app)
+        {
+            Launch(app);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(w.ExePath)) return;
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(w.ExePath) { UseShellExecute = true });
+            Toast?.Invoke($"Opening {w.AppName}…");
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"open new window: {ex.GetType().Name}");
+            Toast?.Invoke($"Could not open a new {w.AppName} window.");
+        }
     }
 
     public PublishedApp? FindPublishedApp(string? id) => id is null ? null : _apps.FirstOrDefault(a => a.Id == id);
