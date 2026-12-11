@@ -1151,9 +1151,23 @@ public partial class ShellWindow : Window
         }
         else if (!IsVisible && !_closeAllowed)
         {
+            // The MFA code screen is still up: show once it is done (ShowAfterMfa).
+            if (MfaGateWait.Holding) { _showAfterMfa = true; return; }
             Show();
             Reposition();
         }
+    }
+
+    private bool _showAfterMfa;
+
+    /// <summary>The server sign-in code screen is done: show the panel if it was due (App start or CloudOrc's answer).</summary>
+    public void ShowAfterMfa(bool initialShow)
+    {
+        if (_closeAllowed || IsVisible || _c.StepAside) return;
+        if (!initialShow && !_showAfterMfa) return;
+        _showAfterMfa = false;
+        Show();
+        Reposition();
     }
 
     /// <summary>

@@ -142,8 +142,22 @@ public partial class App : Application
         // Never two panels: without a cached context (first sign-in) wait for CloudOrc's answer - the window
         // comes up when it is reachable, otherwise the TSPlus panel stays (see WorkspaceController.StepAside).
         // First sign-in with apps known locally (TSPlus-published): show at once, CloudOrc answers later.
-        if (LocalCache.Load()?.Context is not null || force || HasLocalApps()) shell.Show();
-        else Log.Write("No cached workspace context and no apps: panel waits for CloudOrc before showing.");
+        var initialShow = LocalCache.Load()?.Context is not null || force || HasLocalApps();
+        // Server sign-in MFA on for this account: the code screen comes first, the panel only after it (the panel
+        // used to show and then vanish behind the code screen a second later).
+        if (!force && MfaGateWait.InMfaList(Environment.UserName))
+        {
+            MfaGateWait.Holding = true;
+            Log.Write("Two-step verification is on for this account: the panel waits for the code screen.");
+            var user = Environment.UserName;
+            _ = Task.Run(() => MfaGateWait.WaitAsync(user, sessionId)).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            {
+                MfaGateWait.Holding = false;
+                shell.ShowAfterMfa(initialShow);
+            }));
+        }
+        else if (initialShow) shell.Show();
+        if (!initialShow) Log.Write("No cached workspace context and no apps: panel waits for CloudOrc before showing.");
 
         _fallback = new FallbackGuard(Environment.UserName, Dispatcher);
         _fallback.AltTabChanged += (on, why) => shell.SetAltTabEnabled(on, why);
