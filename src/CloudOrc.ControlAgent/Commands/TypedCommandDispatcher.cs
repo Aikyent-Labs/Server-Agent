@@ -87,7 +87,8 @@ public sealed class TypedCommandDispatcher : ITypedCommandRouter
             && !Agent.Contracts.Workspace.WorkspaceCommandTypes.IsWorkspace(commandType)
             && !Agent.Contracts.FileTransfer.FileTransferCommandTypes.IsFileTransfer(commandType)
             && !Agent.Contracts.Tally.TallyCommandTypes.IsTally(commandType)
-            && !Agent.Contracts.DriveGuard.DriveGuardCommandTypes.IsDriveGuard(commandType))
+            && !Agent.Contracts.DriveGuard.DriveGuardCommandTypes.IsDriveGuard(commandType)
+            && !Agent.Contracts.Provisioning.ProvisioningCommandTypes.IsProvisioning(commandType))
         {
             return false;
         }

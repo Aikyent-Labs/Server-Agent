@@ -151,6 +151,12 @@ var backupOptions =
     builder.Configuration.GetSection(BackupOptions.SectionName).Get<BackupOptions>()
     ?? new BackupOptions();
 
+var provisioningOptions =
+    builder.Configuration.GetSection(CloudOrc.ControlAgent.Provisioning.ProvisioningOptions.SectionName).Get<CloudOrc.ControlAgent.Provisioning.ProvisioningOptions>()
+    ?? new CloudOrc.ControlAgent.Provisioning.ProvisioningOptions();
+builder.Services.Configure<CloudOrc.ControlAgent.Provisioning.ProvisioningOptions>(
+    builder.Configuration.GetSection(CloudOrc.ControlAgent.Provisioning.ProvisioningOptions.SectionName));
+
 // Two separate products: when the CloudOrc Backup Agent is installed here, backup is its job.
 var backupDelegated = backupOptions.Enabled && backupOptions.DeferToBackupAgent && BackupAgentPresence.IsInstalled();
 if (backupDelegated)
@@ -363,6 +369,13 @@ if (backendOptions.Enabled)
             builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudOrc.ControlAgent.DriveGuard.DriveGuardService>());
             builder.Services.AddHostedService<CloudOrc.ControlAgent.DriveGuard.DriveGuardPipeServer>();
             builder.Services.AddSingleton<ITypedCommandHandler, CloudOrc.ControlAgent.DriveGuard.DriveGuardRefreshHandler>();
+        }
+
+        // Provisioning Engine: per-server lanes - one typed job per provisioning (customer / user / publish),
+        // durable, FAST/NORMAL/HEAVY slots, retries, heartbeat. Idle until the backend sends provision.job.submit.
+        if (OperatingSystem.IsWindows() && provisioningOptions.Enabled)
+        {
+            CloudOrc.ControlAgent.Provisioning.ProvisioningRegistration.Add(builder.Services, provisioningOptions, controlAgentOptions);
         }
     }
 

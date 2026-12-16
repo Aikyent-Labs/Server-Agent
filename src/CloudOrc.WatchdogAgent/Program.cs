@@ -1,4 +1,4 @@
-using CloudOrc.Agent.Contracts.Versioning;
+﻿using CloudOrc.Agent.Contracts.Versioning;
 using CloudOrc.WatchdogAgent.Configuration;
 using CloudOrc.WatchdogAgent.ControlAgentManagement;
 using CloudOrc.WatchdogAgent.Recovery;
@@ -56,9 +56,16 @@ builder.Services.AddSingleton<AgentMetricsFile>();
 builder.Services.AddSingleton<ConsecutiveFailureTracker>();
 builder.Services.AddSingleton<RecoveryRateLimiter>();
 
+// Provisioning Engine support: engine heartbeat check (part of the health check), restart history,
+// and the server snapshot the engine uses to size its slots. Plain Windows APIs only, never PowerShell.
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.Provisioning.EngineHeartbeatProbe>();
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.Provisioning.RecoveryHistoryFile>();
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.Provisioning.ServerSnapshotCollector>();
+builder.Services.AddHostedService<CloudOrc.WatchdogAgent.Provisioning.ServerSnapshotWriter>();
+
 builder.Services.AddHostedService<WatchdogMonitorService>();
 
-// Remote Workspace panel supervision (handoff v1.2 §31, §48). Idle when the panel is not installed.
+// Remote Workspace panel supervision (handoff v1.2 Â§31, Â§48). Idle when the panel is not installed.
 builder.Services.Configure<CloudOrc.WatchdogAgent.Workspace.WorkspaceUiOptions>(
     builder.Configuration.GetSection(CloudOrc.WatchdogAgent.Workspace.WorkspaceUiOptions.SectionName));
 builder.Services.AddSingleton<CloudOrc.WatchdogAgent.Workspace.ISessionHost, CloudOrc.WatchdogAgent.Workspace.WindowsSessionHost>();

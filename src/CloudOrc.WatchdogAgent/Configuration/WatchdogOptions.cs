@@ -74,4 +74,25 @@ public sealed class WatchdogOptions
     /// Upper bound for the exponential backoff delay between recovery attempts.
     /// </summary>
     public int MaxBackoffSeconds { get; set; } = 600;
+
+    /// <summary>
+    /// Heartbeat file of the Control Agent's Provisioning Engine. Absent file = engine not in use = not checked.
+    /// </summary>
+    public string ProvisioningHeartbeatPath { get; set; } = @"C:\ProgramData\CloudOrc\ControlAgent\provisioning\engine-heartbeat.json";
+
+    /// <summary>
+    /// A heartbeat (of the running Control Agent process) older than this counts as a failed health check:
+    /// the service is up but its provisioning loop is stuck. 0 disables the check.
+    /// </summary>
+    public int ProvisioningHeartbeatStaleSeconds { get; set; } = 120;
+
+    /// <summary>How often server-snapshot.json is written (CPU, memory, drives, installer, reboot, services). 0 = off.</summary>
+    public int ServerSnapshotIntervalSeconds { get; set; } = 30;
+
+    /// <summary>Windows services reported in server-snapshot.json (status only; the Watchdog never touches them).</summary>
+    public string[] WatchedServices { get; set; } = ["TermService", "msiserver", "Winmgmt", "LanmanServer", "Svc_TSplus", "CloudOrcControlAgent"];
+
+    public string ServerSnapshotPath => Path.Combine(DataDirectory, "server-snapshot.json");
+
+    public string RecoveryHistoryPath => Path.Combine(DataDirectory, "recovery-history.json");
 }

@@ -152,12 +152,15 @@ public sealed class PowerShellCommandExecutor(ILogger<PowerShellCommandExecutor>
     /// any host to implement; the UI members are no-ops (safe defaults) since this agent
     /// has no interactive console to render to.
     /// </summary>
-    private sealed class ExitCodeCapturingHost : PSHost
+    internal sealed class ExitCodeCapturingHost : PSHost
     {
         private readonly Guid _instanceId = Guid.NewGuid();
         private readonly PSHostUserInterface _ui = new NoOpHostUserInterface();
 
         public int? ExitCode { get; private set; }
+
+        /// <summary>Provisioning runspace pool: one host is reused by many scripts.</summary>
+        internal void ResetExitCode() => ExitCode = null;
 
         public override CultureInfo CurrentCulture => CultureInfo.CurrentCulture;
         public override CultureInfo CurrentUICulture => CultureInfo.CurrentUICulture;

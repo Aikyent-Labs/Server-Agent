@@ -19,7 +19,8 @@ public sealed class AgentCapabilitiesProvider : IAgentCapabilitiesProvider
         IOptions<Sync.SyncOptions>? syncOptions = null,
         IOptions<Tally.TallyOptions>? tallyOptions = null,
         IOptions<Tally.TallyGatewayOptions>? tallyGatewayOptions = null,
-        IOptions<ControlAgentOptions>? controlAgentOptions = null)
+        IOptions<ControlAgentOptions>? controlAgentOptions = null,
+        Provisioning.ProvisioningOptions? provisioningOptions = null)
     {
         // CloudOrc Tally Agent on a customer PC: no server features are registered (Program.cs), so none are advertised.
         var tallyLocal = AgentProfiles.IsTallyLocal(controlAgentOptions?.Value.Profile);
@@ -43,6 +44,13 @@ public sealed class AgentCapabilitiesProvider : IAgentCapabilitiesProvider
             {
                 // Drive Guard (DriveGuard/DriveGuardService): backend sends drive.guard.refresh, skips its own hide script.
                 caps.Add(Agent.Contracts.DriveGuard.DriveGuardCapabilities.GuardV1);
+
+                // Provisioning Engine: registered (Program.cs) only when enabled, so its options singleton exists only then.
+                // The backend sends provision.job.submit only to agents that advertise this; others keep the old path.
+                if (provisioningOptions is { Enabled: true })
+                {
+                    caps.Add(Agent.Contracts.Provisioning.ProvisioningCapabilities.EngineV1);
+                }
             }
         }
 

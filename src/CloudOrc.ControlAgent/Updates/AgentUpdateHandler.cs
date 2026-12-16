@@ -75,8 +75,17 @@ public sealed partial class AgentUpdateHandler(
             return TypedCommandDispatcher.Rejected("UPDATER_MISSING", "The signed updater is not installed on this endpoint.");
         }
 
+        // Same for provisioning: a half-done step (user create, installer) must not be cut by the service stop.
+        // While deferred, the engine starts no new step for a while, so the next agent.update attempt finds it idle.
+        var engine = services?.GetService(typeof(Provisioning.ProvisioningEngine)) as Provisioning.ProvisioningEngine;
+        if (engine is not null && !engine.PrepareForUpdate())
+        {
+            return TypedCommandDispatcher.Rejected("UPDATE_DEFERRED_JOB_RUNNING", "A provisioning step is running; retry the update after it finishes.");
+        }
+
         if (!await Gate.WaitAsync(0, cancellationToken).ConfigureAwait(false))
         {
+            engine?.ReleaseUpdateHold();
             return TypedCommandDispatcher.Rejected("UPDATE_IN_PROGRESS", "An update is already in progress.");
         }
 
@@ -89,6 +98,7 @@ public sealed partial class AgentUpdateHandler(
             var downloadError = await DownloadAndVerifyAsync(new Uri(p.PackageUrl!), installer, p.Sha256!, p.SizeBytes, cancellationToken).ConfigureAwait(false);
             if (downloadError is not null)
             {
+                engine?.ReleaseUpdateHold();
                 TryDelete(installer);
                 return TypedCommandDispatcher.Rejected("UPDATE_VERIFICATION_FAILED", downloadError);
             }
@@ -126,6 +136,7 @@ public sealed partial class AgentUpdateHandler(
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or HttpRequestException)
         {
             logger.LogError(ex, "Update {UpdateId} could not be started.", p.UpdateId);
+            engine?.ReleaseUpdateHold();
             return TypedCommandDispatcher.Rejected("UPDATE_FAILED", "The update could not be started on this endpoint.");
         }
         finally

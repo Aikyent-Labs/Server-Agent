@@ -1,5 +1,6 @@
-using CloudOrc.WatchdogAgent.Configuration;
+﻿using CloudOrc.WatchdogAgent.Configuration;
 using CloudOrc.WatchdogAgent.ControlAgentManagement;
+using CloudOrc.WatchdogAgent.Provisioning;
 using CloudOrc.WatchdogAgent.Recovery;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -24,7 +25,9 @@ public sealed class WatchdogMonitorService(
     RecoveryRateLimiter rateLimiter,
     WatchdogResourceMonitors resourceMonitors,
     AgentMetricsFile metricsFile,
-    ILogger<WatchdogMonitorService> logger) : BackgroundService
+    ILogger<WatchdogMonitorService> logger,
+    EngineHeartbeatProbe? engineProbe = null,
+    RecoveryHistoryFile? recoveryHistory = null) : BackgroundService
 {
     private readonly WatchdogOptions _options = options.Value;
 
@@ -84,7 +87,15 @@ public sealed class WatchdogMonitorService(
             logger.LogWarning("Health check did not get a response from the Control Agent.");
         }
 
-        LogResourceUsage(serviceStatus?.ToString() ?? "NotInstalled", health?.Status);
+        var agentPid = LogResourceUsage(serviceStatus?.ToString() ?? "NotInstalled", health?.Status);
+
+        // The service can answer HEALTHY while its provisioning loop is stuck (or a step hung in a native call).
+        // That counts as a failed check too, through the same threshold and rate limit as everything else.
+        var engineProblem = healthy ? engineProbe?.Check(agentPid) : null;
+        if (engineProblem is not null)
+        {
+            healthy = false;
+        }
 
         if (healthy)
         {
@@ -100,15 +111,18 @@ public sealed class WatchdogMonitorService(
         logger.LogWarning(
             "Control Agent health check failed ({Count}/{Threshold}). Reason: {Reason}",
             failureCount, _options.ConsecutiveFailureThreshold,
-            health is null ? "no response from health pipe" : $"reported status '{health.Status}'");
+            DescribeFailure(health, engineProblem));
 
         if (!failureTracker.HasReachedThreshold(_options.ConsecutiveFailureThreshold))
         {
             return;
         }
 
-        await AttemptRecoveryAsync(stoppingToken).ConfigureAwait(false);
+        await AttemptRecoveryAsync(DescribeFailure(health, engineProblem), stoppingToken).ConfigureAwait(false);
     }
+
+    private static string DescribeFailure(CloudOrc.Agent.Contracts.Health.ControlAgentHealthSnapshot? health, string? engineProblem) =>
+        engineProblem ?? (health is null ? "no response from health pipe" : $"reported status '{health.Status}'");
 
     /// <summary>
     /// Logged every monitoring cycle (same cadence as the health check above, so tailing
@@ -118,7 +132,7 @@ public sealed class WatchdogMonitorService(
     /// while still using an unexpectedly large or growing amount of memory, which this
     /// line is what would surface.
     /// </summary>
-    private void LogResourceUsage(string serviceState, string? health)
+    private int? LogResourceUsage(string serviceState, string? health)
     {
         var controlAgent = resourceMonitors.ControlAgent.Sample();
         var self = resourceMonitors.Self.Sample();
@@ -127,6 +141,7 @@ public sealed class WatchdogMonitorService(
         logger.LogInformation(
             "Resource usage: ControlAgent [{ControlAgentUsage}]; WatchdogAgent (self) [{WatchdogUsage}].",
             Describe(controlAgent), Describe(self));
+        return controlAgent.IsRunning ? controlAgent.ProcessId : null;
     }
 
     private static string Describe(ProcessResourceSnapshot snapshot)
@@ -143,7 +158,7 @@ public sealed class WatchdogMonitorService(
         return $"pid={snapshot.ProcessId}, cpu={cpu}, workingSet={workingSetMb}, privateMemory={privateMemoryMb}";
     }
 
-    private async Task AttemptRecoveryAsync(CancellationToken stoppingToken)
+    private async Task AttemptRecoveryAsync(string reason, CancellationToken stoppingToken)
     {
         var decision = rateLimiter.Evaluate();
         if (!decision.Allowed)
@@ -162,6 +177,7 @@ public sealed class WatchdogMonitorService(
         if (!restartIssued)
         {
             rateLimiter.RecordOutcome(succeeded: false);
+            RecordRecovery(reason, restartIssued: false, healthyAfter: false);
             logger.LogError("Recovery attempt failed: the service could not be restarted (see the warning above for why).");
             return;
         }
@@ -172,6 +188,7 @@ public sealed class WatchdogMonitorService(
         var postRecoveryHealth = await healthClient.TryGetHealthAsync(stoppingToken).ConfigureAwait(false);
         var postRecoveryHealthy = postRecoveryHealth is { Status: "HEALTHY" };
         rateLimiter.RecordOutcome(postRecoveryHealthy);
+        RecordRecovery(reason, restartIssued: true, postRecoveryHealthy);
 
         if (postRecoveryHealthy)
         {
@@ -183,4 +200,13 @@ public sealed class WatchdogMonitorService(
             logger.LogError("Recovery attempt did not restore health; the next attempt will be subject to backoff.");
         }
     }
+
+    private void RecordRecovery(string reason, bool restartIssued, bool healthyAfter) =>
+        recoveryHistory?.Append(new CloudOrc.Agent.Contracts.Provisioning.WatchdogRecoveryRecord
+        {
+            At = DateTimeOffset.UtcNow,
+            Reason = reason,
+            RestartIssued = restartIssued,
+            HealthyAfter = healthyAfter,
+        });
 }
