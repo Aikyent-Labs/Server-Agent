@@ -65,6 +65,24 @@ builder.Services.AddHostedService<CloudOrc.WatchdogAgent.Provisioning.ServerSnap
 
 builder.Services.AddHostedService<WatchdogMonitorService>();
 
+// Jobs feed for the admin Jobs page (docs/watchdog-jobs-feed.md): heartbeat, relay of undelivered provisioning
+// events, hung-job reports, read-only diagnose checks. Additive; an old backend (404) only makes it back off.
+builder.Services.Configure<CloudOrc.WatchdogAgent.JobsFeed.JobsFeedOptions>(
+    builder.Configuration.GetSection(CloudOrc.WatchdogAgent.JobsFeed.JobsFeedOptions.SectionName));
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.JobsFeed.IAgentLinkSource, CloudOrc.WatchdogAgent.JobsFeed.EnrollmentAgentLinkSource>();
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.JobsFeed.IJobsFeedTransport, CloudOrc.WatchdogAgent.JobsFeed.JobsFeedClient>();
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.JobsFeed.IControlAgentJobSource, CloudOrc.WatchdogAgent.JobsFeed.ControlAgentStateReader>();
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.JobsFeed.IAgentStatusSource, CloudOrc.WatchdogAgent.JobsFeed.AgentStatusCollector>();
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.IDiagnoseCheck, CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.ServiceCheck>();
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.IDiagnoseCheck, CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.DiskCheck>();
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.IDiagnoseCheck, CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.LocalUserCheck>();
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.IDiagnoseCheck, CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.LocalGroupCheck>();
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.IDiagnoseCheck>(_ => new CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.PathAccessCheck());
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.IDiagnoseCheck, CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.FileCheck>();
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.IDiagnoseCheck, CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.EventLogCheck>();
+builder.Services.AddSingleton<CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.IDiagnoseCheck, CloudOrc.WatchdogAgent.JobsFeed.Diagnostics.ProcessCheck>();
+builder.Services.AddHostedService<CloudOrc.WatchdogAgent.JobsFeed.JobsFeedService>();
+
 // Remote Workspace panel supervision (handoff v1.2 Â§31, Â§48). Idle when the panel is not installed.
 builder.Services.Configure<CloudOrc.WatchdogAgent.Workspace.WorkspaceUiOptions>(
     builder.Configuration.GetSection(CloudOrc.WatchdogAgent.Workspace.WorkspaceUiOptions.SectionName));

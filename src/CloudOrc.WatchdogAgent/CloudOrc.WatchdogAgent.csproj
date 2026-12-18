@@ -16,6 +16,11 @@
     <PackageReference Include="Serilog.Settings.Configuration" Version="9.0.0" />
     <PackageReference Include="Serilog.Sinks.Console" Version="6.0.0" />
     <PackageReference Include="Serilog.Sinks.File" Version="6.0.0" />
+    <!-- Jobs feed (JobsFeed/): read-only view of the Control Agent's provisioning.db + outbox, its DPAPI enrollment
+         file (same machine, both run as SYSTEM), and the read-only event-log diagnose check. -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.14" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.5" />
+    <PackageReference Include="System.Diagnostics.EventLog" Version="10.0.11" />
   </ItemGroup>
 
   <ItemGroup>

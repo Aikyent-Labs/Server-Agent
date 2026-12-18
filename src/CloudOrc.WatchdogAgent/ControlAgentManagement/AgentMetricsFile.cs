@@ -18,8 +18,12 @@ public sealed class AgentMetricsFile(IOptions<WatchdogOptions> options, ILogger<
 
     public string FilePath => Path.Combine(options.Value.DataDirectory, "agent-metrics.json");
 
+    /// <summary>The last sample handed to <see cref="Write"/> (in memory; the jobs feed heartbeat reuses it).</summary>
+    public AgentMetricsSample? Latest { get; private set; }
+
     public void Write(string serviceState, string? health, ProcessResourceSnapshot agent, ProcessResourceSnapshot self)
     {
+        Latest = new AgentMetricsSample(DateTimeOffset.UtcNow, serviceState, health, agent, self);
         try
         {
             var doc = new
@@ -56,3 +60,5 @@ public sealed class AgentMetricsFile(IOptions<WatchdogOptions> options, ILogger<
         privateBytes = s.PrivateMemoryBytes,
     };
 }
+
+public sealed record AgentMetricsSample(DateTimeOffset MeasuredAt, string ServiceState, string? Health, ProcessResourceSnapshot Agent, ProcessResourceSnapshot Self);

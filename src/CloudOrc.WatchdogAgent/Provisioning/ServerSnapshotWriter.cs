@@ -66,7 +66,7 @@ public sealed class ServerSnapshotCollector(IOptions<WatchdogOptions> options)
         return Math.Round(100.0 * (totalDelta - idleDelta) / totalDelta, 1);
     }
 
-    private static (long? TotalMb, long? AvailableMb) Memory()
+    internal static (long? TotalMb, long? AvailableMb) Memory()
     {
         var status = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
         if (!GlobalMemoryStatusEx(ref status))
@@ -136,7 +136,7 @@ public sealed class ServerSnapshotCollector(IOptions<WatchdogOptions> options)
         return reasons;
     }
 
-    private static List<ServerDriveSnapshot> Drives()
+    internal static List<ServerDriveSnapshot> Drives()
     {
         var list = new List<ServerDriveSnapshot>();
         foreach (var drive in DriveInfo.GetDrives())
