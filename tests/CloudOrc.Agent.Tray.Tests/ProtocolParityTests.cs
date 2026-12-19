@@ -16,6 +16,7 @@ public sealed class ProtocolParityTests
         Assert.Equal("activate", LocalStatusProtocol.ActionActivate);
         Assert.Equal("cancel-activation", LocalStatusProtocol.ActionCancelActivation);
         Assert.Equal("retry", LocalStatusProtocol.ActionRetry);
+        Assert.Equal("tally-link", LocalStatusProtocol.ActionTallyLink);
 
         Assert.Equal("NOT_ACTIVATED", LocalAgentStates.NotActivated);
         Assert.Equal("CONNECTING", LocalAgentStates.Connecting);

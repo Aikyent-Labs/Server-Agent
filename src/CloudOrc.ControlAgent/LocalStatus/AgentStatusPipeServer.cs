@@ -6,11 +6,13 @@ using System.Text;
 using System.Text.Json;
 using CloudOrc.Agent.Contracts.Backup;
 using CloudOrc.Agent.Contracts.Protocol;
+using CloudOrc.Agent.Contracts.Tally;
 using CloudOrc.Agent.Contracts.Versioning;
 using CloudOrc.ControlAgent.Backup;
 using CloudOrc.ControlAgent.Configuration;
 using CloudOrc.ControlAgent.DurableQueue;
 using CloudOrc.ControlAgent.Enrollment;
+using CloudOrc.ControlAgent.Tally;
 using CloudOrc.ControlAgent.Transport;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -32,12 +34,14 @@ public sealed class AgentStatusPipeServer(
     IServiceProvider services,
     IOptions<BackendConnectionOptions> backendOptions,
     IOptions<ActivationOptions> activationOptions,
+    IOptions<ControlAgentOptions> controlOptions,
     TimeProvider time,
     ILogger<AgentStatusPipeServer> logger) : BackgroundService
 {
     private const int MaxRequestBytes = 4096;
     private readonly DateTimeOffset _startedAt = time.GetUtcNow();
     private readonly string _installationId = BackupPaths.GetOrCreateInstallationId(paths.InstallationIdFile);
+    private readonly bool isTallyLocal = AgentProfiles.IsTallyLocal(controlOptions.Value.Profile);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -110,8 +114,32 @@ public sealed class AgentStatusPipeServer(
                 return BuildStatus();
 
             case LocalStatusProtocol.ActionActivate:
-                var (ok, error) = await activation.ActivateAsync(request.Code ?? string.Empty, cancellationToken).ConfigureAwait(false);
+            case LocalStatusProtocol.ActionTallyLink:
+            {
+                var code = request.Code ?? string.Empty;
+                // A CloudOrc SERVER Tally token links this (already connected) server's Tally; a Local PC token / an
+                // activation code (re)activates this device.
+                if (TallyAgentToken.LooksLikeToken(code)
+                    && TallyAgentToken.TryParse(code, activationOptions.Value.DevelopmentAllowInsecureHttp, out var tally, out _)
+                    && tally!.IsServer)
+                {
+                    if (services.GetService(typeof(TallyLinkService)) is not TallyLinkService linker)
+                    {
+                        return BuildStatus(false, "This computer is not a connected CloudOrc server. On your own PC use a Local PC token.");
+                    }
+
+                    var (linked, linkError) = await linker.LinkAsync(code, cancellationToken).ConfigureAwait(false);
+                    return BuildStatus(linked, linkError);
+                }
+
+                if (request.Action == LocalStatusProtocol.ActionTallyLink && !TallyAgentToken.LooksLikeToken(code))
+                {
+                    return BuildStatus(false, "This is not a CloudOrc Tally token. Copy it from the CloudOrc portal; it starts with CLT1.");
+                }
+
+                var (ok, error) = await activation.ActivateAsync(code, cancellationToken).ConfigureAwait(false);
                 return BuildStatus(ok, error);
+            }
 
             case LocalStatusProtocol.ActionCancelActivation:
                 activation.CancelActivation();
@@ -159,7 +187,7 @@ public sealed class AgentStatusPipeServer(
             logger.LogDebug(ex, "Could not read backup state for the local status.");
         }
 
-        return LocalStatusBuilder.Build(new LocalStatusInputs(
+        var status = LocalStatusBuilder.Build(new LocalStatusInputs(
             store.TryLoad(),
             backendOptions.Value.Enabled,
             link.IsConnected,
@@ -181,7 +209,49 @@ public sealed class AgentStatusPipeServer(
             recent.FirstOrDefault(j => BackupJobStates.IsActive(j.State)),
             recent.Where(j => j.Kind == BackupJobKinds.Backup && j.State == BackupJobStates.Failed).OrderByDescending(j => j.EndedAt).FirstOrDefault()),
             ok, error);
+        return WithTally(status);
     }
+
+    /// <summary>Tally Agent token state for the tray: "local" on a Tally PC, "server" on a CloudOrc server.</summary>
+    private LocalStatusResponse WithTally(LocalStatusResponse status)
+    {
+        if (services.GetService(typeof(TallyLinkService)) is TallyLinkService linker)
+        {
+            var t = linker.Current;
+            return Copy(status, TallyAgentTokenModes.Server, t.Linked,
+                t.Linked ? $"Tally linked to CloudOrc{(t.ServerName is null ? string.Empty : $" ({t.ServerName})")}"
+                    : t.Message ?? "Tally is not linked yet. Enter the CloudOrc Server token from the portal.");
+        }
+
+        if (!isTallyLocal)
+            return status;
+        // A Tally PC reconnects with its (never expiring) Tally token, not with a new activation code.
+        var problem = status.CanReconnect && status.Problem is not null ? TallyPcReconnectProblem : status.Problem;
+        return Copy(status, TallyAgentTokenModes.Local, null, null, problem);
+    }
+
+    internal const string TallyPcReconnectProblem =
+        "This PC was disconnected from CloudOrc (released or revoked in the portal). Choose Reconnect and paste the same Tally token. " +
+        "If the token was revoked, ask for a new one in the CloudOrc portal.";
+
+    private static LocalStatusResponse Copy(LocalStatusResponse s, string mode, bool? linked, string? message, string? problem = null) => new()
+    {
+        Ok = s.Ok,
+        Error = s.Error,
+        State = s.State,
+        DeviceName = s.DeviceName,
+        AgentVersion = s.AgentVersion,
+        LastContactAt = s.LastContactAt,
+        RetryStatus = s.RetryStatus,
+        Problem = problem ?? s.Problem,
+        CanReconnect = s.CanReconnect,
+        DiagnosticsId = s.DiagnosticsId,
+        ProtectionSummary = s.ProtectionSummary,
+        PortalUrl = s.PortalUrl,
+        TallyMode = mode,
+        TallyLinked = linked,
+        TallyMessage = message
+    };
 
     private static PipeSecurity CreateSecurity()
     {

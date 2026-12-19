@@ -141,6 +141,9 @@ public static class LocalStatusProtocol
     public const string ActionActivate = "activate";
     public const string ActionCancelActivation = "cancel-activation";
     public const string ActionRetry = "retry";
+
+    /// <summary>Tally Agent token (CLT1.): link a CloudOrc server's Tally, or connect a Tally PC (`tally-link`).</summary>
+    public const string ActionTallyLink = "tally-link";
 }
 
 /// <summary>The four local screens of §4: Not activated / Connecting / Connected / Problem.</summary>
@@ -185,4 +188,13 @@ public sealed class LocalStatusResponse
     /// <summary>"Protected status summary": e.g. "Protected - last backup 02:14, verified".</summary>
     [JsonPropertyName("protectionSummary")] public string? ProtectionSummary { get; init; }
     [JsonPropertyName("portalUrl")] public string? PortalUrl { get; init; }
+
+    /// <summary>CloudOrc Tally Agent: "local" (own PC) / "server" (CloudOrc server); null when Tally is not set up here.</summary>
+    [JsonPropertyName("tallyMode")] public string? TallyMode { get; init; }
+
+    /// <summary>Server mode: the Tally token of this server is linked and accepted by CloudOrc.</summary>
+    [JsonPropertyName("tallyLinked")] public bool? TallyLinked { get; init; }
+
+    /// <summary>Readable Tally link state, e.g. "Tally linked to CloudOrc" or why the token was refused.</summary>
+    [JsonPropertyName("tallyMessage")] public string? TallyMessage { get; init; }
 }

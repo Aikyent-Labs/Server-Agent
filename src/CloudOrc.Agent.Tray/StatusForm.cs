@@ -16,6 +16,12 @@ internal sealed class StatusForm : Form
     private readonly Panel _problemPanel;
 
     // Not activated
+    private const string PromptActivate = "Enter the Tally token or activation code from the CloudOrc portal:";
+    private const string PromptTallyLink = "Enter this server's Tally token (CloudOrc Server) from the portal:";
+
+    private readonly Label _entryPromptLabel;
+    private readonly Label _tallyLabel;
+    private readonly Button _linkTallyButton;
     private readonly TextBox _codeBox;
     private readonly Button _activateButton;
     private readonly Label _activationErrorLabel;
@@ -65,20 +71,22 @@ internal sealed class StatusForm : Form
 
         // ---------------------------------------------------------------- Not activated
         _notActivatedPanel = NewPanel();
-        _notActivatedPanel.Controls.Add(new Label
+        _entryPromptLabel = new Label
         {
-            Text = "Enter the activation code shown in the CloudOrc portal:",
+            Text = PromptActivate,
             AutoSize = false,
             Location = new Point(0, 0),
             Size = new Size(348, 20)
-        });
+        };
+        _notActivatedPanel.Controls.Add(_entryPromptLabel);
+        // Tally tokens (CLT1.) are long and case-sensitive: no upper-casing here (activation codes are normalized later).
         _codeBox = new TextBox
         {
             Location = new Point(0, 26),
             Size = new Size(220, 27),
-            MaxLength = 16,
-            CharacterCasing = CharacterCasing.Upper,
-            Font = new Font("Consolas", 12F)
+            MaxLength = 1024,
+            CharacterCasing = CharacterCasing.Normal,
+            Font = new Font("Consolas", 10F)
         };
         _activateButton = new Button { Text = "Activate", Location = new Point(232, 25), Size = new Size(100, 29) };
         _activateButton.Click += (_, _) => ActivateRequested?.Invoke(this, _codeBox.Text);
@@ -127,10 +135,13 @@ internal sealed class StatusForm : Form
         };
         _lastContactLabel = new Label { AutoSize = false, Location = new Point(0, 28), Size = new Size(348, 20) };
         _versionLabel = new Label { AutoSize = false, Location = new Point(0, 50), Size = new Size(348, 20) };
-        _protectionLabel = new Label { AutoSize = false, Location = new Point(0, 72), Size = new Size(348, 36) };
-        _openPortalButton = new Button { Text = "Open CloudOrc Portal", Location = new Point(0, 112), Size = new Size(170, 29) };
+        _protectionLabel = new Label { AutoSize = false, Location = new Point(0, 72), Size = new Size(348, 20) };
+        _tallyLabel = new Label { AutoSize = false, Location = new Point(0, 94), Size = new Size(348, 20) };
+        _openPortalButton = new Button { Text = "Open CloudOrc Portal", Location = new Point(0, 120), Size = new Size(170, 29) };
         _openPortalButton.Click += (_, _) => OpenPortalRequested?.Invoke(this, EventArgs.Empty);
-        _connectedPanel.Controls.AddRange([_connectionStateLabel, _lastContactLabel, _versionLabel, _protectionLabel, _openPortalButton]);
+        _linkTallyButton = new Button { Text = "Link Tally", Location = new Point(178, 120), Size = new Size(110, 29), Visible = false };
+        _linkTallyButton.Click += (_, _) => LinkTallyRequested?.Invoke(this, EventArgs.Empty);
+        _connectedPanel.Controls.AddRange([_connectionStateLabel, _lastContactLabel, _versionLabel, _protectionLabel, _tallyLabel, _openPortalButton, _linkTallyButton]);
 
         // ---------------------------------------------------------------- Problem
         _problemPanel = NewPanel();
@@ -156,6 +167,7 @@ internal sealed class StatusForm : Form
     public event EventHandler? CancelActivationRequested;
     public event EventHandler? RetryRequested;
     public event EventHandler? ReconnectRequested;
+    public event EventHandler? LinkTallyRequested;
     public event EventHandler? CopyDiagnosticsRequested;
     public event EventHandler? OpenPortalRequested;
 
@@ -183,6 +195,7 @@ internal sealed class StatusForm : Form
         switch (model.Screen)
         {
             case TrayScreen.NotActivated:
+                _entryPromptLabel.Text = model.IsTallyLinkEntry ? PromptTallyLink : PromptActivate;
                 _activateButton.Visible = model.ShowActivate;
                 _diagnosticsLink.Visible = model.ShowDiagnosticsLink;
                 if (model.ActivationError is not null)
@@ -210,6 +223,9 @@ internal sealed class StatusForm : Form
                 _lastContactLabel.Text = $"Last contact: {model.LastContactText ?? "never"}";
                 _versionLabel.Text = $"Agent version: {model.AgentVersion}";
                 _protectionLabel.Text = model.ProtectionSummary ?? string.Empty;
+                _tallyLabel.Text = model.TallyText ?? string.Empty;
+                _tallyLabel.ForeColor = model.ShowLinkTally ? Color.DarkOrange : SystemColors.ControlText;
+                _linkTallyButton.Visible = model.ShowLinkTally;
                 _openPortalButton.Visible = model.ShowOpenPortal;
                 _openPortalButton.Enabled = model.PortalEnabled;
                 break;

@@ -460,6 +460,12 @@ public sealed class BackendConnectionService : BackgroundService
                 case "HELLO_ACK":
                     // The CloudOrc backend confirms an accepted HELLO (retry counters were reset above).
                     logger.LogInformation("Backend accepted HELLO.");
+                    _link.RaiseMessage(type, json);
+                    break;
+
+                case "TALLY_LINK_ACK":
+                    // Answer to (or push about) this server's Tally token - Tally/TallyLinkService.
+                    _link.RaiseMessage(type, json);
                     break;
 
                 default:

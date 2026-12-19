@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.Versioning;
 using CloudOrc.Agent.Contracts.Backup;
+using CloudOrc.Agent.Contracts.Tally;
 using CloudOrc.Agent.Contracts.Versioning;
 using CloudOrc.ControlAgent.Backup;
 using CloudOrc.ControlAgent.Configuration;
@@ -77,6 +78,11 @@ public sealed class ActivationService(
 
         try
         {
+            if (TallyAgentToken.LooksLikeToken(code))
+            {
+                return await ConnectWithTallyTokenAsync(code, cts.Token).ConfigureAwait(false);
+            }
+
             var enrolled = store.TryLoad();
             var options = activationOptions.Value;
             var apiBaseText = enrolled?.ApiBaseUrl ?? options.ApiBaseUrl;
@@ -130,6 +136,57 @@ public sealed class ActivationService(
                 _inFlight = null;
             }
         }
+    }
+
+    /// <summary>
+    /// Local PC Tally token (CLT1., mode local) from the tray - first connect, or Reconnect after the PC was removed /
+    /// released in the portal. The token carries the CloudOrc address. Server tokens never reach here (the pipe server
+    /// sends them to TallyLinkService).
+    /// </summary>
+    private async Task<(bool, string?)> ConnectWithTallyTokenAsync(string rawToken, CancellationToken cancellationToken)
+    {
+        if (!TallyAgentToken.TryParse(rawToken, activationOptions.Value.DevelopmentAllowInsecureHttp, out var token, out var parseError))
+        {
+            return Fail(parseError ?? "This is not a CloudOrc Tally token.");
+        }
+
+        if (!token!.IsLocal)
+        {
+            return Fail(TallyAgentToken.WrongModeMessage(token.Mode));
+        }
+
+        var data = controlOptions.Value.DataDirectory;
+        var machineId = MachineIdResolver.Resolve(data, logger);
+        var installationId = BackupPaths.GetOrCreateInstallationId(paths.InstallationIdFile);
+        var proof = EnrollmentFinalizer.PrepareDeviceProof(installationId, machineId, logger);
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        var outcome = await new TallyTokenEnrollmentClient(http).ConnectAsync(
+            token,
+            rawToken,
+            new EndpointBinding
+            {
+                MachineId = machineId,
+                MachineName = Environment.MachineName,
+                InstallationId = installationId,
+                OsVersion = Environment.OSVersion.VersionString,
+                DevicePublicKey = proof.DevicePublicKey,
+                CsrPem = proof.CsrPem
+            },
+            AgentVersionInfo.GetVersion(typeof(ActivationService).Assembly),
+            cancellationToken).ConfigureAwait(false);
+
+        if (!outcome.IsSuccess)
+        {
+            return Fail(outcome.Error ?? "Connecting failed.");
+        }
+
+        EnrollmentFinalizer.Persist(outcome.Response!, "tally-token", token.ApiBase + "/", store, logger);
+        logger.LogInformation("Tally PC connected with its Tally token (agentId={AgentId}). Restarting into connected mode.", outcome.Response!.AgentId);
+        LastError = null;
+        RestartPending = true;
+        ScheduleServiceRestart();
+        return (true, null);
     }
 
     public void CancelActivation()

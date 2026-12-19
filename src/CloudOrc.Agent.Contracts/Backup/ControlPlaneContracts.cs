@@ -12,6 +12,9 @@ public static class ControlPlaneRoutes
     public const string AdmissionRequest = "api/v1/backup/admission/request";
     public const string StorageGrants = "api/v1/storage/grants";
     public const string AgentEnroll = "api/v1/agent/enroll";
+
+    /// <summary>CloudOrc Tally Agent on a customer PC: connect / reconnect with a Tally token (CLT1., never expires).</summary>
+    public const string AgentTallyConnect = "api/v1/agent/tally/connect";
     public const string SessionRenew = "api/v1/agent/session/renew";
 
     /// <summary>Agent addition: mTLS client certificate rotation (§4 "credential issuance and rotation").</summary>
@@ -352,6 +355,14 @@ public static class CertificateProof
 public sealed class ActivationEnrollRequest
 {
     [JsonPropertyName("invitation_code")] public required string InvitationCode { get; init; }
+    [JsonPropertyName("endpoint_binding")] public required EndpointBinding EndpointBinding { get; init; }
+    [JsonPropertyName("agent_version")] public required string AgentVersion { get; init; }
+}
+
+/// <summary>POST api/v1/agent/tally/connect: a Local PC Tally token (the whole CLT1. string) + the same binding as enroll.</summary>
+public sealed class TallyTokenConnectRequest
+{
+    [JsonPropertyName("token")] public required string Token { get; init; }
     [JsonPropertyName("endpoint_binding")] public required EndpointBinding EndpointBinding { get; init; }
     [JsonPropertyName("agent_version")] public required string AgentVersion { get; init; }
 }

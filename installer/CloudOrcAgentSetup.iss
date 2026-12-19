@@ -42,7 +42,16 @@
 ; existing CloudOrc SERVER agent (that one already serves Tally on its server). Optional /DDefaultApiBase=https://...
 ; bakes the control-plane address in, so a double-click install only needs the activation code in the tray.
 ;   "<path-to-ISCC.exe>" /DTallyEdition /DMyAppVersion=1.0.0 installer\CloudOrcAgentSetup.iss
-; Exit code 40 = this PC is an enrolled CloudOrc server (an unenrolled older agent is upgraded in place).
+; Exit code 40 = "On this PC" chosen on an enrolled CloudOrc server (an unenrolled older agent is upgraded in place).
+; Tally Agent token (Aiky Fusion 12, 2026-12-19): the wizard first asks WHERE Tally runs, then the Tally token (CLT1.,
+; from the portal: Bridge Servers > Add machine; it never expires and works on one system only):
+;   On this PC                 install the Tally Agent (profile TallyLocal) and connect with a Local PC token
+;                              (`tally-connect --token`); a wrong token is asked again.
+;   On this CloudOrc server    NOTHING is installed or changed: the server's own (enrolled, up to date) Server Agent
+;                              links its Tally with the CloudOrc Server token (`tally-link --token`), shown on the page.
+;   Silent: CloudOrcTallySetup.exe /VERYSILENT /MODE=local|server /TOKEN=CLT1....  An already connected PC may be
+;   updated without a token. Exit codes: 2 no / bad token, 20 refused by CloudOrc, 21 server agent not running,
+;   22 token of the other mode, 41 server mode without an enrolled (or up to date) CloudOrc Server Agent.
 ;
 ; Exit codes (checkable from a calling script): 0 = success. 2 = invalid arguments.
 ; 10 = Control Agent service did not reach Running. 11 = Watchdog Agent service did not
@@ -88,6 +97,10 @@
 #endif
 #ifndef DefaultApiBase
   #define DefaultApiBase ""
+#endif
+#ifndef TallyLinkMinAgentVersion
+  ; First Server Agent release with `tally-link` (server mode). Default: this release.
+  #define TallyLinkMinAgentVersion MyAppVersion
 #endif
 #define MyAppPublisher "CloudOrc"
 #define ControlAgentServiceName "CloudOrcControlAgent"
@@ -217,6 +230,13 @@ var
   HadPreservedControlAgentDevConfig: Boolean;
   HadPreservedWatchdogConfig: Boolean;
   HadPreservedWatchdogDevConfig: Boolean;
+#ifdef TallyEdition
+  // Tally Agent token pages (Aiky Fusion 12).
+  TallyModePage: TInputOptionWizardPage;
+  TallyTokenPage: TInputQueryWizardPage;
+  // This machine is an enrolled CloudOrc server (Server Agent, not TallyLocal): only server mode is allowed.
+  TallyOnServer: Boolean;
+#endif
 
 // RaiseException does NOT reliably propagate to the process exit code when called from
 // CurStepChanged(ssPostInstall) under /VERYSILENT - verified empirically (it returned
@@ -473,13 +493,9 @@ begin
   Result := True;
   PrintVersionAndExitIfRequested();
 #ifdef TallyEdition
-  if IsExistingServerAgent() then
-  begin
-    if not WizardSilent() then
-      MsgBox('This computer is a CloudOrc server: its CloudOrc Server Agent is connected to CloudOrc and already ' +
-        'connects Tally here. The CloudOrc Tally Agent is only for your own office PC. Nothing was changed.', mbError, MB_OK);
-    ExitProcess(40);
-  end;
+  // An enrolled CloudOrc server may only use server mode (InitializeWizard / the mode page enforce it):
+  // installing the PC agent here would switch off provisioning, backup and Remote Workspace.
+  TallyOnServer := IsExistingServerAgent();
 #endif
   CheckDowngradeProtection();
 end;
@@ -672,6 +688,328 @@ begin
     and (ResultCode = 0);
 end;
 
+#ifdef TallyEdition
+// ---------------------------------------------------------------- Tally Agent token (Aiky Fusion 12)
+
+function TallyInstalledAgentExe(): String;
+begin
+  Result := ExpandConstant('{autopf}\CloudOrc\Agents\ControlAgent\CloudOrc.ControlAgent.exe');
+end;
+
+// A PC that is already connected (enrollment.dat): an update needs no token.
+function TallyPcAlreadyConnected(): Boolean;
+begin
+  Result := FileExists(ExpandConstant('{commonappdata}\CloudOrc\ControlAgent\enrollment.dat'));
+end;
+
+// Only the characters a CLT1 token can contain (base64url + dots): nothing can break out of the command line.
+function IsTallyTokenText(Value: String): Boolean;
+var
+  i: Integer;
+  c: Char;
+begin
+  Value := Trim(Value);
+  Result := (Length(Value) > 20) and (Length(Value) < 1000) and (Uppercase(Copy(Value, 1, 5)) = 'CLT1.');
+  if not Result then
+    Exit;
+  for i := 1 to Length(Value) do
+  begin
+    c := Value[i];
+    if not (((c >= 'A') and (c <= 'Z')) or ((c >= 'a') and (c <= 'z')) or ((c >= '0') and (c <= '9'))
+      or (c = '-') or (c = '_') or (c = '.')) then
+    begin
+      Result := False;
+      Exit;
+    end;
+  end;
+end;
+
+// "server" or "local" from /MODE= (or the old --code / nothing: local).
+function TallyModeParam(): String;
+begin
+  Result := Lowercase(Trim(GetNamedParam('mode')));
+  if (Result <> 'server') and (Result <> 'local') then
+    Result := '';
+end;
+
+function TallyChosenServerMode(): Boolean;
+begin
+  if (TallyModePage <> nil) and not WizardSilent() then
+    Result := TallyModePage.SelectedValueIndex = 1
+  else
+    Result := (TallyModeParam() = 'server') or ((TallyModeParam() = '') and TallyOnServer);
+end;
+
+function TallyTokenValue(): String;
+begin
+  if (TallyTokenPage <> nil) and not WizardSilent() then
+    Result := Trim(TallyTokenPage.Values[0])
+  else
+    Result := Trim(GetTokenParam());
+end;
+
+// Runs `CloudOrc.ControlAgent.exe <Verb> --token <Token>` and returns its exit code; Output = what it printed
+// (its last line is the readable reason shown to the user).
+function RunTallyTokenCommand(ControlAgentExe, Verb, Token: String; var Output: String): Integer;
+var
+  ResultCode: Integer;
+  OutFile: String;
+  Raw: AnsiString;
+  Lines: TArrayOfString;
+  i: Integer;
+begin
+  Output := '';
+  OutFile := ExpandConstant('{tmp}\cloudorc-tally-' + Verb + '.txt');
+  DeleteFile(OutFile);
+  if not Exec(ExpandConstant('{cmd}'), '/c ""' + ControlAgentExe + '" ' + Verb + ' --token ' + Token + ' > "' + OutFile + '" 2>&1"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    Output := 'The CloudOrc Agent could not be started.';
+    Result := -1;
+    Exit;
+  end;
+  Result := ResultCode;
+  if LoadStringsFromFile(OutFile, Lines) then
+    for i := GetArrayLength(Lines) - 1 downto 0 do
+      if Trim(Lines[i]) <> '' then
+      begin
+        Output := Trim(Lines[i]);
+        Break;
+      end;
+  if LoadStringFromFile(OutFile, Raw) then
+    Log(Verb + ' (exit ' + IntToStr(ResultCode) + '): ' + String(Raw));
+  DeleteFile(OutFile);
+  if Copy(Output, 1, 19) = 'Enrollment failed: ' then
+    Output := Copy(Output, 20, MaxInt);
+end;
+
+// The installed Server Agent understands `tally-link` (released together with this setup).
+function ServerAgentSupportsTallyLink(var InstalledVersion: String): Boolean;
+begin
+  InstalledVersion := '';
+  Result := True;
+  if Copy('{#TallyLinkMinAgentVersion}', 1, 5) = '0.0.0' then
+    Exit; // development build: no version gate
+  if GetVersionNumbersString(TallyInstalledAgentExe(), InstalledVersion) then
+    Result := CompareVersions(InstalledVersion, '{#TallyLinkMinAgentVersion}') >= 0;
+end;
+
+// Server mode: link this server's Tally through its own Server Agent. Nothing is installed. → exit code (0 = linked).
+function LinkServerTally(Token: String; var Msg: String): Integer;
+var
+  version: String;
+begin
+  if not TallyOnServer then
+  begin
+    Msg := 'This computer is not a connected CloudOrc server: the CloudOrc Server Agent is not installed and enrolled here. ' +
+      'Install it from CloudOrc (Infra > Server Management) first, or choose "On this PC".';
+    Result := 41;
+    Exit;
+  end;
+  if not ServerAgentSupportsTallyLink(version) then
+  begin
+    Msg := 'The CloudOrc Server Agent on this server (' + version + ') is too old to link Tally. ' +
+      'Update it to {#TallyLinkMinAgentVersion} or newer first.';
+    Result := 41;
+    Exit;
+  end;
+  Result := RunTallyTokenCommand(TallyInstalledAgentExe(), 'tally-link', Token, Msg);
+  if (Result <> 0) and (Msg = '') then
+    Msg := 'CloudOrc refused the Tally token (exit code ' + IntToStr(Result) + ').';
+end;
+
+// Local PC: a wrong token is asked again in a small dialog (Cancel = stop; connect later from the status icon).
+function AskTallyTokenAgain(Problem: String; var Token: String): Boolean;
+var
+  Form: TSetupForm;
+  Info: TNewStaticText;
+  Edit: TNewEdit;
+  OkButton, CancelButton: TNewButton;
+begin
+  // Inno Setup 6.6+: the size is given up front, UNSCALED (Inno scales it; ScaleX here doubled it on a 150% screen).
+  Form := CreateCustomForm(480, 190, False, False);
+  try
+    Form.Caption := 'CloudOrc Tally Agent - Tally token';
+    Info := TNewStaticText.Create(Form);
+    Info.Parent := Form;
+    Info.AutoSize := False;
+    Info.WordWrap := True;
+    Info.Left := ScaleX(12);
+    Info.Top := ScaleY(12);
+    Info.Width := Form.ClientWidth - ScaleX(24);
+    Info.Height := ScaleY(90);
+    Info.Caption := Problem + #13#10#13#10 +
+      'Paste the Tally token again (CloudOrc portal > Bridge Servers > Add machine > Local PC) and press Connect.';
+    Edit := TNewEdit.Create(Form);
+    Edit.Parent := Form;
+    Edit.Left := ScaleX(12);
+    Edit.Top := ScaleY(110);
+    Edit.Width := Form.ClientWidth - ScaleX(24);
+    Edit.Text := Token;
+    OkButton := TNewButton.Create(Form);
+    OkButton.Parent := Form;
+    OkButton.Caption := 'Connect';
+    OkButton.ModalResult := mrOk;
+    OkButton.Default := True;
+    OkButton.Width := ScaleX(90);
+    OkButton.Height := ScaleY(26);
+    OkButton.Left := Form.ClientWidth - ScaleX(196);
+    OkButton.Top := ScaleY(150);
+    CancelButton := TNewButton.Create(Form);
+    CancelButton.Parent := Form;
+    CancelButton.Caption := 'Cancel';
+    CancelButton.ModalResult := mrCancel;
+    CancelButton.Cancel := True;
+    CancelButton.Width := ScaleX(90);
+    CancelButton.Height := ScaleY(26);
+    CancelButton.Left := Form.ClientWidth - ScaleX(102);
+    CancelButton.Top := ScaleY(150);
+    Result := Form.ShowModal() = mrOk;
+    if Result then
+      Token := Trim(Edit.Text);
+  finally
+    Form.Free();
+  end;
+end;
+
+// After the files are in place (ssPostInstall, before the service starts): connect this PC with its token.
+procedure ConnectLocalPcWithToken(ControlAgentExe, Token: String);
+var
+  code: Integer;
+  msgText: String;
+begin
+  while True do
+  begin
+    if not IsTallyTokenText(Token) then
+    begin
+      msgText := 'This is not a CloudOrc Tally token (it starts with CLT1.).';
+      code := 2;
+    end
+    else
+      code := RunTallyTokenCommand(ControlAgentExe, 'tally-connect', Token, msgText);
+    if code = 0 then
+    begin
+      Log('Tally PC connected with its token.');
+      Exit;
+    end;
+    if msgText = '' then
+      msgText := 'CloudOrc refused the Tally token (exit code ' + IntToStr(code) + ').';
+    if WizardSilent() then
+      FailInstall('The Tally token was not accepted: ' + msgText, code);
+    if not AskTallyTokenAgain(msgText, Token) then
+      FailInstall('This PC was not connected to CloudOrc. Open the CloudOrc status icon and enter the Tally token, ' +
+        'or run this setup again.', 20);
+  end;
+end;
+
+procedure InitializeWizard();
+var
+  token, msgText: String;
+  code: Integer;
+begin
+  if WizardSilent() then
+  begin
+    // Silent: everything comes from the command line and is checked before anything is copied.
+    if TallyChosenServerMode() then
+    begin
+      token := Trim(GetTokenParam());
+      if not IsTallyTokenText(token) then
+      begin
+        Log('Server mode needs /TOKEN=CLT1... (the CloudOrc Server token).');
+        ExitProcess(2);
+      end;
+      code := LinkServerTally(token, msgText);
+      Log('Tally server link: exit ' + IntToStr(code) + ' ' + msgText);
+      ExitProcess(code);
+    end;
+    if TallyOnServer then
+    begin
+      Log('/MODE=local on an enrolled CloudOrc server: refused (it would switch off the Server Agent).');
+      ExitProcess(40);
+    end;
+    if (GetTokenParam() = '') and (GetNamedParam('code') = '') and not TallyPcAlreadyConnected() then
+    begin
+      Log('A new Tally PC needs /TOKEN=CLT1... (the Local PC token from the CloudOrc portal).');
+      ExitProcess(2);
+    end;
+    Exit;
+  end;
+
+  TallyModePage := CreateInputOptionPage(wpWelcome,
+    'Where does Tally run?',
+    'The CloudOrc Tally Agent connects Tally to CloudOrc. Choose where this Tally is.',
+    'Choose one:', True, False);
+  TallyModePage.Add('On this PC (Local PC) - install the CloudOrc Tally Agent here');
+  TallyModePage.Add('On this CloudOrc server - link the Tally of this server');
+  if TallyChosenServerMode() then
+    TallyModePage.SelectedValueIndex := 1
+  else
+    TallyModePage.SelectedValueIndex := 0;
+
+  TallyTokenPage := CreateInputQueryPage(TallyModePage.ID,
+    'Tally token',
+    'Paste the Tally token from the CloudOrc portal (Bridge Servers > Add machine).',
+    'The token starts with CLT1. It connects only this system and does not expire. ' +
+    'If this computer was disconnected, paste the same token again to reconnect.');
+  TallyTokenPage.Add('Tally token:', False);
+  TallyTokenPage.Values[0] := Trim(GetTokenParam());
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  token, msgText: String;
+  code: Integer;
+begin
+  Result := True;
+  if (TallyModePage <> nil) and (CurPageID = TallyModePage.ID) then
+  begin
+    if (TallyModePage.SelectedValueIndex = 0) and TallyOnServer then
+    begin
+      MsgBox('This computer is a CloudOrc server: its CloudOrc Server Agent is connected to CloudOrc. ' +
+        'Choose "On this CloudOrc server" to link its Tally. Installing the PC agent here would switch off the server agent.', mbError, MB_OK);
+      Result := False;
+    end
+    else if (TallyModePage.SelectedValueIndex = 1) and not TallyOnServer then
+    begin
+      MsgBox('The CloudOrc Server Agent is not installed and enrolled on this computer. ' +
+        'On your own PC choose "On this PC".', mbError, MB_OK);
+      Result := False;
+    end;
+    Exit;
+  end;
+
+  if (TallyTokenPage <> nil) and (CurPageID = TallyTokenPage.ID) then
+  begin
+    token := Trim(TallyTokenPage.Values[0]);
+    if (token = '') and (TallyModePage.SelectedValueIndex = 0) and TallyPcAlreadyConnected() then
+      Exit; // update of a connected PC: no token needed
+    if not IsTallyTokenText(token) then
+    begin
+      MsgBox('Paste the Tally token from the CloudOrc portal. It starts with CLT1.', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+    if TallyModePage.SelectedValueIndex = 1 then
+    begin
+      // Server mode: link right here and finish - nothing is installed on a CloudOrc server.
+      WizardForm.NextButton.Enabled := False;
+      try
+        code := LinkServerTally(token, msgText);
+      finally
+        WizardForm.NextButton.Enabled := True;
+      end;
+      if code = 0 then
+      begin
+        MsgBox(msgText + #13#10#13#10 + 'Tally on this server is now linked to CloudOrc. Nothing else was installed or changed.', mbInformation, MB_OK);
+        ExitProcess(0);
+      end;
+      MsgBox('The Tally token was not accepted:' + #13#10#13#10 + msgText, mbError, MB_OK);
+      Result := False;
+    end;
+  end;
+end;
+#endif
+
 // Shells out to the just-deployed Control Agent's own `enroll` CLI mode (see
 // EnrollmentCommandLine.cs) rather than reimplementing HTTP/JSON in Pascal Script - the
 // .NET side already has a real HttpClient and does the actual token decode + POST +
@@ -796,7 +1134,7 @@ begin
       // redeem an activation code. Without --code the device is activated later from the
       // tray or `CloudOrc.ControlAgent.exe enroll --code ...`.
       apiBase := GetNamedParam('api-base');
-      if (apiBase = '') and ('{#DefaultApiBase}' <> '') and not FileExists(ExpandConstant('{commonappdata}\CloudOrc\ControlAgentctivation.json')) then
+      if (apiBase = '') and ('{#DefaultApiBase}' <> '') and not FileExists(ExpandConstant('{commonappdata}\CloudOrc\ControlAgent\activation.json')) then
         apiBase := '{#DefaultApiBase}';
       portalUrl := GetNamedParam('portal-url');
       if apiBase <> '' then
@@ -805,6 +1143,11 @@ begin
           FailInstall('The --api-base value was rejected (it must be an https:// address).', 2);
       end;
 
+#ifdef TallyEdition
+      // Tally Agent token (Local PC): connect before the service starts; a wrong token is asked again.
+      if TallyTokenValue() <> '' then
+        ConnectLocalPcWithToken(controlAgentExe, TallyTokenValue());
+#endif
       activationCode := GetNamedParam('code');
       if (activationCode <> '') and (token = '') then
       begin

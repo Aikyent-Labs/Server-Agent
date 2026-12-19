@@ -17,6 +17,7 @@ public static class LocalStatusProtocol
     public const string ActionActivate = "activate";
     public const string ActionCancelActivation = "cancel-activation";
     public const string ActionRetry = "retry";
+    public const string ActionTallyLink = "tally-link";
 
     public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -58,4 +59,7 @@ public sealed class LocalStatusResponse
     [JsonPropertyName("diagnosticsId")] public string DiagnosticsId { get; init; } = string.Empty;
     [JsonPropertyName("protectionSummary")] public string? ProtectionSummary { get; init; }
     [JsonPropertyName("portalUrl")] public string? PortalUrl { get; init; }
+    [JsonPropertyName("tallyMode")] public string? TallyMode { get; init; }
+    [JsonPropertyName("tallyLinked")] public bool? TallyLinked { get; init; }
+    [JsonPropertyName("tallyMessage")] public string? TallyMessage { get; init; }
 }

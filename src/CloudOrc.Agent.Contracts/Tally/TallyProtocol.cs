@@ -247,3 +247,31 @@ public sealed class TallyInventoryCompany
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? AltVchId { get; init; }
 }
+
+/// <summary>
+/// Server-mode Tally Agent token over the agent's own authenticated WebSocket (Aiky Fusion §12): the CloudOrc server
+/// sends TALLY_LINK {requestId, token}; the backend answers TALLY_LINK_ACK {requestId, ok, code, message, serverName}.
+/// The backend may also push an unsolicited ACK (requestId null), e.g. when the token is revoked in the portal.
+/// </summary>
+public static class TallyLinkMessageTypes
+{
+    public const string Link = "TALLY_LINK";
+    public const string Ack = "TALLY_LINK_ACK";
+}
+
+public sealed class TallyLinkMessage
+{
+    [JsonPropertyName("type")] public string Type { get; init; } = TallyLinkMessageTypes.Link;
+    [JsonPropertyName("requestId")] public required string RequestId { get; init; }
+    [JsonPropertyName("token")] public required string Token { get; init; }
+}
+
+public sealed class TallyLinkAck
+{
+    [JsonPropertyName("type")] public string? Type { get; init; }
+    [JsonPropertyName("requestId")] public string? RequestId { get; init; }
+    [JsonPropertyName("ok")] public bool Ok { get; init; }
+    [JsonPropertyName("code")] public string? Code { get; init; }
+    [JsonPropertyName("message")] public string? Message { get; init; }
+    [JsonPropertyName("serverName")] public string? ServerName { get; init; }
+}

@@ -16,6 +16,12 @@ public sealed class BackendLinkState
 
     public event Action? ReconnectRequested;
 
+    /// <summary>
+    /// Backend messages other services listen to (type, raw json): HELLO_ACK (connected again) and TALLY_LINK_ACK
+    /// (Tally server token, Tally/TallyLinkService). Raised on the receive loop: handlers must return quickly.
+    /// </summary>
+    public event Action<string, string>? MessageReceived;
+
     public DateTimeOffset? LastContactAt { get { lock (_sync) { return _lastContactAt; } } }
 
     public string? RetryStatus { get { lock (_sync) { return _retryStatus; } } }
@@ -55,6 +61,27 @@ public sealed class BackendLinkState
             _retryStatus = retryStatus;
             _authorization = authorization;
             _stopped = stopped;
+        }
+    }
+
+    public void RaiseMessage(string type, string json)
+    {
+        var handlers = MessageReceived;
+        if (handlers is null)
+        {
+            return;
+        }
+
+        foreach (var handler in handlers.GetInvocationList().Cast<Action<string, string>>())
+        {
+            try
+            {
+                handler(type, json);
+            }
+            catch (Exception)
+            {
+                // A listener never breaks the backend connection.
+            }
         }
     }
 

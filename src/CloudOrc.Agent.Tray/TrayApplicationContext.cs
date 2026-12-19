@@ -25,6 +25,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private ScreenModel _model = TrayViewModel.ForServiceUnavailable();
     private bool _pollInFlight;
     private bool _reconnectRequested;
+    private bool _linkTallyRequested;
     private string? _lastActivationError;
 
     public TrayApplicationContext(StatusPipeClient client)
@@ -51,6 +52,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
                     DiagnosticsId = _model.DiagnosticsId
                 },
                 reconnectRequested: true));
+        };
+        _form.LinkTallyRequested += (_, _) =>
+        {
+            // CloudOrc server: ask for its Tally token (stays up until the link is accepted).
+            _linkTallyRequested = true;
+            _lastActivationError = null;
+            PollNow();
         };
         _form.CopyDiagnosticsRequested += (_, _) => CopyDiagnosticsId();
         _form.OpenPortalRequested += (_, _) => OpenPortal();
@@ -163,7 +171,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _lastActivationError = null;
         }
 
-        Apply(TrayViewModel.FromResult(result, _reconnectRequested, _lastActivationError));
+        if (result.Response is { } r && !TrayViewModel.NeedsTallyLink(r))
+        {
+            _linkTallyRequested = false;
+        }
+
+        Apply(TrayViewModel.FromResult(result, _reconnectRequested, _lastActivationError, _linkTallyRequested));
     }
 
     private void Apply(ScreenModel model)
@@ -176,9 +189,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void OnActivateRequested(object? sender, string rawCode)
     {
-        if (!ActivationCodeFormat.TryNormalize(rawCode, out var code))
+        string code;
+        if (TrayViewModel.LooksLikeTallyToken(rawCode))
         {
-            _form.ShowActivationError("Enter the 6–8 character code from the CloudOrc portal (letters and digits, e.g. ABCD-1234).");
+            // Tally Agent token: sent exactly as copied (case-sensitive); the agent checks it.
+            code = rawCode.Trim();
+        }
+        else if (!ActivationCodeFormat.TryNormalize(rawCode, out code))
+        {
+            _form.ShowActivationError("Paste the Tally token from the CloudOrc portal (it starts with CLT1.), or the 6–8 character activation code.");
             return;
         }
 
@@ -226,6 +245,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         }
 
         _reconnectRequested = false;
+        _linkTallyRequested = false;
         _lastActivationError = null;
         Apply(TrayViewModel.FromResult(result));
     }

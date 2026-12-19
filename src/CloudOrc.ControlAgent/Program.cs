@@ -37,6 +37,20 @@ if (args.Length > 0 && (string.Equals(args[0], "--version", StringComparison.Ord
 // that runs BEFORE the normal Worker Service host is built - it never starts the host,
 // never opens the backend connection itself, and exits immediately with a code the caller
 // (the installer) checks. See docs/ENROLLMENT.md.
+// `tally-connect --token CLT1...` (CloudOrc Tally Agent on a customer PC, installer "On this PC"): the one-shot enroll
+// below with the Local PC Tally token. `tally-link --token CLT1...` (CloudOrc server): hands the server token to the
+// RUNNING service (Tally/TallyLinkCommandLine.cs).
+if (args.Length > 0 && string.Equals(args[0], "tally-link", StringComparison.OrdinalIgnoreCase))
+{
+    return await CloudOrc.ControlAgent.Tally.TallyLinkCommandLine.RunAsync(args.Skip(1).ToArray()).ConfigureAwait(false);
+}
+
+if (args.Length > 0 && string.Equals(args[0], "tally-connect", StringComparison.OrdinalIgnoreCase))
+{
+    var tallyTokenArg = CloudOrc.ControlAgent.Tally.TallyLinkCommandLine.Argument(args, "--token");
+    args = tallyTokenArg is null ? ["enroll"] : ["enroll", "--tally-token", tallyTokenArg];
+}
+
 if (args.Length > 0 && string.Equals(args[0], "enroll", StringComparison.OrdinalIgnoreCase))
 {
     var enrollConfiguration = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
@@ -324,6 +338,20 @@ if (backendOptions.Enabled)
     // Remote Workspace / Secure Access / TSPlus fallback: CloudOrc servers only, never on a customer's Tally PC.
     if (!isTallyLocal)
     {
+        // ---- Tally Agent token, server mode (Aiky Fusion §12): CloudOrcTallySetup.exe "On this CloudOrc server" /
+        // tray / `tally-link --token` link THIS server's Tally over its own WebSocket.
+        if (OperatingSystem.IsWindows())
+        {
+            builder.Services.AddSingleton<CloudOrc.ControlAgent.Tally.ITallyLinkTokenStore, CloudOrc.ControlAgent.Tally.DpapiTallyLinkTokenStore>();
+            builder.Services.AddSingleton(sp => new CloudOrc.ControlAgent.Tally.TallyLinkService(
+                sp.GetRequiredService<BackendLinkState>(),
+                sp.GetRequiredService<OutgoingMessageChannel>(),
+                sp.GetRequiredService<CloudOrc.ControlAgent.Tally.ITallyLinkTokenStore>(),
+                sp.GetRequiredService<IOptions<ActivationOptions>>(),
+                sp.GetRequiredService<ILogger<CloudOrc.ControlAgent.Tally.TallyLinkService>>()));
+            builder.Services.AddHostedService(sp => sp.GetRequiredService<CloudOrc.ControlAgent.Tally.TallyLinkService>());
+        }
+
         // ---- Remote Workspace: short-lived WorkspaceUI token + per-session panel health.
         builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.IWorkspaceTokenIssuer, CloudOrc.ControlAgent.Workspace.BackendWorkspaceTokenIssuer>();
         builder.Services.AddSingleton<CloudOrc.ControlAgent.Workspace.WorkspaceTokenBroker>();

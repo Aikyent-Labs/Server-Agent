@@ -50,6 +50,15 @@ public sealed class ScreenModel
 
     public bool ShowOpenPortal { get; init; }
 
+    /// <summary>Tally Agent line on the Connected screen ("Tally linked to CloudOrc", "Tally not linked yet").</summary>
+    public string? TallyText { get; init; }
+
+    /// <summary>CloudOrc server whose Tally token is not linked (or was refused): "Link Tally" asks for the token.</summary>
+    public bool ShowLinkTally { get; init; }
+
+    /// <summary>The token entry screen was opened from "Link Tally" (server token) rather than for activation.</summary>
+    public bool IsTallyLinkEntry { get; init; }
+
     /// <summary>Non-null only when the portal URL is an absolute https URL.</summary>
     public string? PortalUrl { get; init; }
 
@@ -63,13 +72,21 @@ public static class TrayViewModel
 
     private const int MaxTooltipLength = 127;
 
-    public static ScreenModel FromResult(PipeCallResult result, bool reconnectRequested = false, string? activationError = null)
+    public static ScreenModel FromResult(PipeCallResult result, bool reconnectRequested = false, string? activationError = null, bool linkTallyRequested = false)
     {
         ArgumentNullException.ThrowIfNull(result);
         return result.Response is null
             ? ForServiceUnavailable(result.UnavailableReason)
-            : FromResponse(result.Response, reconnectRequested, activationError);
+            : FromResponse(result.Response, reconnectRequested, activationError, linkTallyRequested);
     }
+
+    /// <summary>A CloudOrc server whose Tally token is not (or no longer) accepted.</summary>
+    public static bool NeedsTallyLink(LocalStatusResponse response) =>
+        response.TallyMode == "server" && response.TallyLinked != true;
+
+    /// <summary>Starts like a Tally Agent token (CLT1.): sent as typed (case-sensitive), never upper-cased.</summary>
+    public static bool LooksLikeTallyToken(string? text) =>
+        !string.IsNullOrWhiteSpace(text) && text.Trim().StartsWith("CLT1.", StringComparison.OrdinalIgnoreCase);
 
     public static ScreenModel ForServiceUnavailable(string? reason = null)
     {
@@ -91,7 +108,7 @@ public static class TrayViewModel
     /// True after the user pressed Reconnect on a PROBLEM screen that allowed it: the form then
     /// shows the activation-code entry instead, until the agent leaves the PROBLEM state.
     /// </param>
-    public static ScreenModel FromResponse(LocalStatusResponse response, bool reconnectRequested = false, string? activationError = null)
+    public static ScreenModel FromResponse(LocalStatusResponse response, bool reconnectRequested = false, string? activationError = null, bool linkTallyRequested = false)
     {
         ArgumentNullException.ThrowIfNull(response);
 
@@ -119,6 +136,11 @@ public static class TrayViewModel
             case LocalAgentStates.Connected:
             case LocalAgentStates.Offline:
             {
+                if (linkTallyRequested && NeedsTallyLink(response))
+                {
+                    return NotActivatedScreen(response, activationError, tallyLink: true);
+                }
+
                 var offline = response.State == LocalAgentStates.Offline;
                 var word = offline ? "Offline" : "Connected";
                 return new ScreenModel
@@ -133,7 +155,14 @@ public static class TrayViewModel
                     ProtectionSummary = response.ProtectionSummary,
                     DiagnosticsId = response.DiagnosticsId,
                     ShowOpenPortal = true,
-                    PortalUrl = portalUrl
+                    PortalUrl = portalUrl,
+                    TallyText = response.TallyMode switch
+                    {
+                        "server" => response.TallyMessage ?? (response.TallyLinked == true ? "Tally linked to CloudOrc" : "Tally not linked yet"),
+                        "local" => "CloudOrc Tally Agent - this PC",
+                        _ => null
+                    },
+                    ShowLinkTally = NeedsTallyLink(response)
                 };
             }
 
@@ -188,8 +217,9 @@ public static class TrayViewModel
     public static string? FormatLastContact(DateTimeOffset? lastContactAt) =>
         lastContactAt?.ToLocalTime().ToString("g", CultureInfo.CurrentCulture);
 
-    private static ScreenModel NotActivatedScreen(LocalStatusResponse response, string? activationError) => new()
+    private static ScreenModel NotActivatedScreen(LocalStatusResponse response, string? activationError, bool tallyLink = false) => new()
     {
+        IsTallyLinkEntry = tallyLink,
         Screen = TrayScreen.NotActivated,
         StateText = "Not activated",
         TooltipText = Tooltip("Not activated", null),
