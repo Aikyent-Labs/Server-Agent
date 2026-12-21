@@ -261,6 +261,55 @@ public static class SessionActions
         return false;
     }
 
+    /// <summary>
+    /// True when the signed-in account is a CloudOrc customer seat: it belongs to a local seat access group
+    /// ("CC_&lt;customer&gt;_&lt;seat&gt;", created by provisioning). Some software (Busy) needs its users in the
+    /// Administrators group; those customer users still get the panel (2026-12-19). Real server admins
+    /// (Administrator, PORTAL_ADMIN*) have no CC_ group, so they still never get it.
+    /// </summary>
+    public static bool IsCustomerSeatUser()
+    {
+        try
+        {
+            using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+            GetTokenInformation(identity.Token, 2 /* TokenGroups */, IntPtr.Zero, 0, out var size);
+            if (size <= 0) return false;
+            var buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (!GetTokenInformation(identity.Token, 2, buffer, size, out _)) return false;
+                var count = Marshal.ReadInt32(buffer);
+                var entrySize = IntPtr.Size * 2;
+                var first = buffer + IntPtr.Size;
+                for (var i = 0; i < count; i++)
+                {
+                    var sidPtr = Marshal.ReadIntPtr(first + i * entrySize);
+                    try
+                    {
+                        var name = new System.Security.Principal.SecurityIdentifier(sidPtr)
+                            .Translate(typeof(System.Security.Principal.NTAccount)).Value;
+                        var bare = name.Contains('\\') ? name[(name.LastIndexOf('\\') + 1)..] : name;
+                        if (bare.StartsWith("CC_", StringComparison.OrdinalIgnoreCase)) return true;
+                    }
+                    catch
+                    {
+                        // unmapped SID (logon SID, capability): not a seat group
+                    }
+                }
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"seat group check failed: {ex.Message}");
+        }
+
+        return false;
+    }
+
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetTokenInformation(IntPtr token, int infoClass, IntPtr info, int length, out int returnLength);
 
