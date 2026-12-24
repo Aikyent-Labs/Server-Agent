@@ -311,24 +311,24 @@ public sealed class TallyHttpGatewayTests
         Assert.Equal(1000, Convert.FromBase64String(result.BodyBase64!).Length);
     }
 
-    /// <summary>What SocketsHttpHandler throws when ConnectTimeout elapses: a cancellation the caller did not ask for.</summary>
-    private sealed class ConnectTimeoutHandler : HttpMessageHandler
+    /// <summary>A connect that never completes (Windows retrying the SYN to a closed port): the transport's own timer fires.</summary>
+    private sealed class ConnectTimeoutTransport : ITallyTransport
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromException<HttpResponseMessage>(new TaskCanceledException("connect", new TimeoutException()));
+        public Task<TallyWireResponse> SendAsync(TallyWireRequest request, TallyCallProgress progress, TimeSpan connectTimeout, CancellationToken cancellationToken) =>
+            Task.FromException<TallyWireResponse>(new TallyWireException(TallyErrorPhases.Connect, $"Could not connect to Tally on 127.0.0.1:{request.Port} within 5s"));
     }
 
     [Fact]
     public async Task ConnectTimeout_IsUnreachable_NotAnUncertainTimeout()
     {
-        // CI / real servers: Windows retries the SYN to a closed local port until ConnectTimeout - nothing was sent.
-        using var gateway = new TallyHttpGateway(Options.Create(new TallyGatewayOptions()), NullLogger<TallyHttpGateway>.Instance, new ConnectTimeoutHandler());
+        using var gateway = new TallyHttpGateway(Options.Create(new TallyGatewayOptions()), NullLogger<TallyHttpGateway>.Instance, new ConnectTimeoutTransport());
 
         var result = await gateway.PostAsync(Request(9000), CancellationToken.None);
 
         Assert.False(result.Ok);
         Assert.Equal(TallyErrorCodes.TallyUnreachable, result.Error!.Code);
-        Assert.StartsWith("ConnectTimeout", result.Error.Message);
+        Assert.Equal(TallyErrorPhases.Connect, result.Error.Phase);
+        Assert.StartsWith("Could not connect", result.Error.Message);
     }
 
     [Fact]
@@ -378,14 +378,18 @@ public sealed class TallyHttpGatewayTests
     [Fact]
     public async Task BusyPort_ReportsBusy_WithoutSending()
     {
-        await using var tally = FakeTally.Start(_ => FakeTally.Ok("slow", delayMs: 7000));
-        using var gateway = Gateway();
+        await using var tally = FakeTally.Start(_ => FakeTally.Ok("slow", delayMs: 4000));
+        using var gateway = Gateway(new TallyGatewayOptions { ConnectTimeoutSeconds = 2, QueueWaitMaxSec = 1 });
 
-        var first = gateway.PostAsync(Request(tally.Port, timeoutSec: 30), CancellationToken.None);
+        var first = gateway.PostAsync(Request(tally.Port, timeoutSec: 30), CancellationToken.None, info: new TallyCallInfo("cmd-first"));
         await Task.Delay(200);
         var second = await gateway.PostAsync(Request(tally.Port, timeoutSec: 5), CancellationToken.None);
 
         Assert.Equal(TallyErrorCodes.Busy, second.Error!.Code);
+        Assert.Equal(TallyErrorPhases.Queue, second.Error.Phase);
+        Assert.Contains("command cmd-first", second.Error.Message);
+        Assert.Contains($"port {tally.Port}", second.Error.Message);
+        Assert.InRange(second.QueueWaitMs!.Value, 800, 3000);
         Assert.True((await first).Ok);
         Assert.Equal(1, tally.Requests);
     }

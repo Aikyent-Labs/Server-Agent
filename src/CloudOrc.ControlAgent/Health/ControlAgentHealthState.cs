@@ -22,6 +22,21 @@ public sealed class ControlAgentHealthState
     private long _processedCount;
     private long _failedCount;
     private BackendConnectionState _backendConnectionState = BackendConnectionState.Disabled;
+    private int _tallyCallsInFlight;
+    private DateTimeOffset? _tallyCallProtectedUntil;
+
+    /// <summary>
+    /// Tally gateway: calls running now and until when they are protected (their own limit + stuck grace). The
+    /// Watchdog does not restart the Control Agent before that instant (a voucher import must not be cut off).
+    /// </summary>
+    public void SetTallyCalls(int inFlight, DateTimeOffset? protectedUntil)
+    {
+        lock (_sync)
+        {
+            _tallyCallsInFlight = inFlight;
+            _tallyCallProtectedUntil = protectedUntil;
+        }
+    }
 
     public void TouchDetection()
     {
@@ -103,6 +118,8 @@ public sealed class ControlAgentHealthState
                 ProcessedCount = _processedCount,
                 FailedCount = _failedCount,
                 BackendConnectionState = _backendConnectionState,
+                TallyCallsInFlight = _tallyCallsInFlight > 0 ? _tallyCallsInFlight : null,
+                TallyCallProtectedUntil = _tallyCallsInFlight > 0 ? _tallyCallProtectedUntil : null,
                 GeneratedAt = now
             };
         }

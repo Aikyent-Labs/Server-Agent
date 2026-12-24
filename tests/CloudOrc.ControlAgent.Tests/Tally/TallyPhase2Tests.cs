@@ -277,7 +277,7 @@ public sealed class TallyGovernorTests
     /// In-memory Tally: counts how many requests are inside it at once and holds each one with an async delay.
     /// No sockets, no blocked thread-pool threads - deterministic on a 2-CPU CI runner under full-suite load.
     /// </summary>
-    private sealed class ConcurrencyHandler(int holdMs) : HttpMessageHandler
+    private sealed class ConcurrencyHandler(int holdMs) : ITallyTransport
     {
         private int _active;
         private int _max;
@@ -289,7 +289,7 @@ public sealed class TallyGovernorTests
 
         public void ResetMax() => Volatile.Write(ref _max, 0);
 
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        public async Task<TallyWireResponse> SendAsync(TallyWireRequest request, TallyCallProgress progress, TimeSpan connectTimeout, CancellationToken cancellationToken)
         {
             Interlocked.Increment(ref _requests);
             var now = Interlocked.Increment(ref _active);
@@ -301,7 +301,7 @@ public sealed class TallyGovernorTests
             try
             {
                 await Task.Delay(holdMs, cancellationToken);
-                return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("<ENVELOPE/>") };
+                return new TallyWireResponse(200, Encoding.UTF8.GetBytes("<ENVELOPE/>"), false);
             }
             finally
             {

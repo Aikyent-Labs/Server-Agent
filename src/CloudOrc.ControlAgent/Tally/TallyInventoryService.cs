@@ -40,6 +40,8 @@ public sealed class TallyInventoryService : BackgroundService
     private readonly OutgoingMessageChannel _outgoing;
     private readonly Func<bool> _isConnected;
     private readonly Func<int, int?> _sessionOf;
+    private readonly Func<int, string?> _versionOf;
+    private readonly Dictionary<int, string?> _versionCache = [];
     private readonly TimeProvider _time;
     private readonly ILogger<TallyInventoryService> _logger;
 
@@ -59,8 +61,10 @@ public sealed class TallyInventoryService : BackgroundService
         Func<bool> isConnected,
         TimeProvider time,
         ILogger<TallyInventoryService> logger,
-        Func<int, int?>? sessionOf = null)
+        Func<int, int?>? sessionOf = null,
+        Func<int, string?>? versionOf = null)
     {
+        _versionOf = versionOf ?? VersionOfProcess;
         _ports = ports;
         _gateway = gateway;
         _options = options.Value;
@@ -190,7 +194,7 @@ public sealed class TallyInventoryService : BackgroundService
             discovered.TryGetValue(port, out var owner);
             var request = new ValidatedTallyRequest(port, TallyCompanyListParser.RequestBytes, timeout, MaxResponseBytes,
                 TallyContentTypes.Xml, [], string.Empty, 0);
-            var result = await _gateway.PostAsync(request, cancellationToken, waitForSlot: false).ConfigureAwait(false);
+            var result = await _gateway.PostAsync(request, cancellationToken, waitForSlot: false, new TallyCallInfo(CommandType: "inventory")).ConfigureAwait(false);
             return BuildInstance(port, owner, result);
         });
         var instances = await Task.WhenAll(tasks).ConfigureAwait(false);
@@ -202,6 +206,7 @@ public sealed class TallyInventoryService : BackgroundService
         var pid = owner.Port == port ? owner.ProcessId : 0;
         var processName = owner.Port == port ? owner.ProcessName : null;
         var sessionId = pid > 0 ? _sessionOf(pid) : null;
+        var version = pid > 0 ? Version(pid) : null;
 
         if (result.Error?.Code == TallyErrorCodes.Busy)
         {
@@ -210,32 +215,37 @@ public sealed class TallyInventoryService : BackgroundService
             {
                 return new TallyInventoryInstance
                 {
-                    Port = port, ProcessId = pid, SessionId = sessionId, ProcessName = processName,
-                    Reachable = previous.Reachable, Stale = true, LatencyMs = previous.LatencyMs, Error = previous.Error,
+                    Port = port, ProcessId = pid, SessionId = sessionId, ProcessName = processName, ProductVersion = version,
+                    Reachable = previous.Reachable, AnswersXml = previous.AnswersXml, Stale = true, LatencyMs = previous.LatencyMs, Error = previous.Error,
                     Capped = previous.Capped, Companies = previous.Companies
                 };
             }
 
             return new TallyInventoryInstance
             {
-                Port = port, ProcessId = pid, SessionId = sessionId, ProcessName = processName, Reachable = true, Stale = true
+                Port = port, ProcessId = pid, SessionId = sessionId, ProcessName = processName, ProductVersion = version, Reachable = true, Stale = true
             };
         }
 
         if (!result.Ok || result.BodyBase64 is null)
         {
+            _gateway.Directory.Update(port, new TallyPortKnowledge(_time.GetUtcNow(), false, null, false));
             return new TallyInventoryInstance
             {
-                Port = port, ProcessId = pid, SessionId = sessionId, ProcessName = processName,
-                Reachable = false, LatencyMs = result.LatencyMs, Error = Truncate(result.Error?.Message ?? result.Error?.Code)
+                Port = port, ProcessId = pid, SessionId = sessionId, ProcessName = processName, ProductVersion = version,
+                Reachable = false, AnswersXml = false, LatencyMs = result.LatencyMs, Error = Truncate(result.Error?.Message ?? result.Error?.Code)
             };
         }
 
-        var parsed = TallyCompanyListParser.Parse(TallyCompanyListParser.Decode(Convert.FromBase64String(result.BodyBase64)));
+        var text = TallyCompanyListParser.Decode(Convert.FromBase64String(result.BodyBase64));
+        var parsed = TallyCompanyListParser.Parse(text);
+        var answersXml = text.Contains("<ENVELOPE", StringComparison.OrdinalIgnoreCase);
+        _gateway.Directory.Update(port, new TallyPortKnowledge(_time.GetUtcNow(), true,
+            parsed.Companies.Select(c => c.Name).ToList(), parsed.Error is null && !parsed.Capped && !result.Truncated && answersXml));
         return new TallyInventoryInstance
         {
-            Port = port, ProcessId = pid, SessionId = sessionId, ProcessName = processName,
-            Reachable = true, LatencyMs = result.LatencyMs, Error = Truncate(parsed.Error),
+            Port = port, ProcessId = pid, SessionId = sessionId, ProcessName = processName, ProductVersion = version,
+            Reachable = true, AnswersXml = answersXml, LatencyMs = result.LatencyMs, Error = Truncate(parsed.Error),
             Capped = parsed.Capped || result.Truncated, Companies = parsed.Companies
         };
     }
@@ -259,6 +269,37 @@ public sealed class TallyInventoryService : BackgroundService
     }
 
     private static string? Truncate(string? s) => s is null ? null : s.Length <= 300 ? s : s[..300];
+
+    private string? Version(int pid)
+    {
+        if (!_versionCache.TryGetValue(pid, out var v))
+        {
+            v = _versionOf(pid);
+            if (_versionCache.Count > 64)
+            {
+                _versionCache.Clear();
+            }
+
+            _versionCache[pid] = v;
+        }
+
+        return v;
+    }
+
+    private static string? VersionOfProcess(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            var info = p.MainModule?.FileVersionInfo;
+            var v = info?.ProductVersion ?? info?.FileVersion;
+            return string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private static int? SessionOfProcess(int pid)
     {

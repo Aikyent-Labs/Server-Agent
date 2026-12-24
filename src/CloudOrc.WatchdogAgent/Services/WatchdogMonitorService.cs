@@ -63,6 +63,9 @@ public sealed class WatchdogMonitorService(
         logger.LogInformation("Watchdog monitor stopped.");
     }
 
+    /// <summary>Last Tally-call protection the Control Agent reported (kept when the health pipe stops answering).</summary>
+    private DateTimeOffset? _tallyProtectedUntil;
+
     private async Task RunCycleAsync(CancellationToken stoppingToken)
     {
         var serviceStatus = serviceManager.TryGetStatus();
@@ -72,6 +75,10 @@ public sealed class WatchdogMonitorService(
 
         var health = await healthClient.TryGetHealthAsync(stoppingToken).ConfigureAwait(false);
         var healthy = health is { Status: "HEALTHY" };
+        if (health is not null)
+        {
+            _tallyProtectedUntil = health.TallyCallProtectedUntil;
+        }
 
         if (health is not null)
         {
@@ -115,6 +122,14 @@ public sealed class WatchdogMonitorService(
 
         if (!failureTracker.HasReachedThreshold(_options.ConsecutiveFailureThreshold))
         {
+            return;
+        }
+
+        // A Tally call (e.g. a voucher import) is running and still inside its own limit + stuck grace: restarting now
+        // would cut it off mid-write and lose its result. Wait; past that instant the agent has aborted it itself.
+        if (TallyCallProtection.Defer(_tallyProtectedUntil, DateTimeOffset.UtcNow) is { } wait)
+        {
+            logger.LogWarning("Recovery deferred for {Seconds}s: a Tally call is still running inside its time limit.", (int)wait.TotalSeconds);
             return;
         }
 

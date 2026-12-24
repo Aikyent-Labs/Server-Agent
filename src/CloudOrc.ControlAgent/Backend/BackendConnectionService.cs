@@ -313,17 +313,47 @@ public sealed class BackendConnectionService : BackgroundService
         logger.LogInformation("Sent HELLO (agentId={AgentId}, machineId={MachineId}).", identity.AgentId, identity.MachineId);
     }
 
+    /// <summary>Send attempts of the message at the head of the queue (reference identity), across reconnects.</summary>
+    private string? _headMessage;
+    private int _headAttempts;
+
+    /// <summary>
+    /// Peek → send → commit: a message leaves the queue only after the socket accepted it. Before, a message read
+    /// from the queue was dropped when the socket had just closed (or SendAsync threw), so a COMMAND_RESULT that was
+    /// ready during a reconnect was lost and the backend waited for it until its own timeout. A message that fails 3
+    /// times in a row (e.g. too large for the backend, which then closes the socket) is dropped with a warning so it
+    /// can never block the queue - heartbeats included - forever.
+    /// </summary>
     private async Task SendLoopAsync(ClientWebSocket socket, CancellationToken stoppingToken)
     {
-        await foreach (var json in outgoing.ReadAllAsync(stoppingToken).ConfigureAwait(false))
+        while (await outgoing.WaitToReadAsync(stoppingToken).ConfigureAwait(false))
         {
-            if (socket.State != WebSocketState.Open)
+            while (outgoing.TryPeek(out var json))
             {
-                break;
-            }
+                if (socket.State != WebSocketState.Open)
+                {
+                    return; // stays queued for the next connection
+                }
 
-            var bytes = Encoding.UTF8.GetBytes(json);
-            await socket.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, stoppingToken).ConfigureAwait(false);
+                if (!ReferenceEquals(json, _headMessage))
+                {
+                    _headMessage = json;
+                    _headAttempts = 0;
+                }
+
+                if (++_headAttempts > 3)
+                {
+                    logger.LogWarning("Dropping an outgoing message ({Length} chars) that failed to send 3 times.", json.Length);
+                    outgoing.Commit();
+                    _headMessage = null;
+                    continue;
+                }
+
+                var bytes = Encoding.UTF8.GetBytes(json);
+                await socket.SendAsync(bytes, WebSocketMessageType.Text, endOfMessage: true, stoppingToken).ConfigureAwait(false);
+                outgoing.Commit();
+                _headMessage = null;
+            }
         }
     }
 

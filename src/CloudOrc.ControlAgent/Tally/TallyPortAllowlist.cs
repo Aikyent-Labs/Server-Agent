@@ -33,6 +33,7 @@ public sealed class TallyPortAllowlist
     private readonly Lock _gate = new();
     private IReadOnlyDictionary<int, ListeningPort> _discovered = new Dictionary<int, ListeningPort>();
     private DateTimeOffset _discoveredAt = DateTimeOffset.MinValue;
+    private string? _loggedAllowlist;
 
     public TallyPortAllowlist(IOptions<TallyGatewayOptions> options, IListeningPortSource source, TimeProvider time, ILogger<TallyPortAllowlist> logger)
     {
@@ -75,6 +76,34 @@ public sealed class TallyPortAllowlist
         return Discovered(forceRefresh: true).ContainsKey(port);
     }
 
+    /// <summary>Configured ∪ discovered ports, as text (logged on start and whenever it changes).</summary>
+    public string Describe()
+    {
+        lock (_gate)
+        {
+            return DescribeLocked();
+        }
+    }
+
+    private string DescribeLocked()
+    {
+        var configured = string.Join(",", _configured.OrderBy(p => p));
+        var discovered = string.Join(",", _discovered.Values.OrderBy(p => p.Port).Select(p => $"{p.Port}({p.ProcessName}#{p.ProcessId})"));
+        return $"configured=[{configured}] discovered=[{(_allowDiscovered ? discovered : "off")}]";
+    }
+
+    private void LogIfChanged()
+    {
+        var text = DescribeLocked();
+        if (string.Equals(text, _loggedAllowlist, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _logger.LogInformation(_loggedAllowlist is null ? "Tally port allowlist: {Allowlist}" : "Tally port allowlist changed: {Allowlist}", text);
+        _loggedAllowlist = text;
+    }
+
     /// <summary>Tally listen ports right now (port → owner), for inventory / diagnostics.</summary>
     public IReadOnlyDictionary<int, ListeningPort> Discovered(bool forceRefresh)
     {
@@ -107,6 +136,7 @@ public sealed class TallyPortAllowlist
             }
 
             _discoveredAt = now;
+            LogIfChanged();
             return _discovered;
         }
     }

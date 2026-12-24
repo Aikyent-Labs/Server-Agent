@@ -450,12 +450,39 @@ if (backendOptions.Enabled)
         // CPU-aware governor: background Tally work backs off when the server is busy (people use Tally there).
         builder.Services.AddSingleton<CloudOrc.ControlAgent.Tally.ITallyLoadSignal>(sp =>
             new CloudOrc.ControlAgent.Tally.WindowsCpuLoadSignal(sp.GetRequiredService<TimeProvider>()));
-        builder.Services.AddSingleton(sp => new CloudOrc.ControlAgent.Tally.TallyHttpGateway(
+        // tally-gateway-YYYYMMDD.log: one JSON line per Tally command, readable (not writable) by local Users.
+        builder.Services.AddSingleton(sp => new CloudOrc.ControlAgent.Tally.TallyGatewayLog(
+            controlAgentOptions.LogsDirectory,
+            sp.GetRequiredService<IOptions<CloudOrc.ControlAgent.Tally.TallyGatewayOptions>>().Value,
+            sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CloudOrc.ControlAgent.Tally.TallyGatewayLog>>()));
+        builder.Services.AddSingleton<CloudOrc.ControlAgent.Tally.TallyInstanceDirectory>();
+        builder.Services.AddSingleton(sp =>
+        {
+            var health = sp.GetRequiredService<ControlAgentHealthState>();
+            return new CloudOrc.ControlAgent.Tally.TallyHttpGateway(
+                sp.GetRequiredService<IOptions<CloudOrc.ControlAgent.Tally.TallyGatewayOptions>>(),
+                sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CloudOrc.ControlAgent.Tally.TallyHttpGateway>>(),
+                transport: null,
+                load: sp.GetRequiredService<CloudOrc.ControlAgent.Tally.ITallyLoadSignal>(),
+                time: sp.GetRequiredService<TimeProvider>(),
+                directory: sp.GetRequiredService<CloudOrc.ControlAgent.Tally.TallyInstanceDirectory>(),
+                log: sp.GetRequiredService<CloudOrc.ControlAgent.Tally.TallyGatewayLog>(),
+                agentVersion: sp.GetRequiredService<AgentIdentity>().AgentVersion,
+                onActiveCallsChanged: health.SetTallyCalls);
+        });
+        builder.Services.AddSingleton<ITypedCommandHandler>(sp => new CloudOrc.ControlAgent.Tally.TallyHttpPostHandler(
+            sp.GetRequiredService<CloudOrc.ControlAgent.Tally.TallyRequestValidator>(),
+            sp.GetRequiredService<CloudOrc.ControlAgent.Tally.TallyPortAllowlist>(),
+            sp.GetRequiredService<CloudOrc.ControlAgent.Tally.TallyHttpGateway>(),
+            sp.GetRequiredService<AgentIdentity>(),
+            sp.GetRequiredService<TimeProvider>(),
             sp.GetRequiredService<IOptions<CloudOrc.ControlAgent.Tally.TallyGatewayOptions>>(),
-            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CloudOrc.ControlAgent.Tally.TallyHttpGateway>>(),
-            handler: null,
-            load: sp.GetRequiredService<CloudOrc.ControlAgent.Tally.ITallyLoadSignal>()));
-        builder.Services.AddSingleton<ITypedCommandHandler, CloudOrc.ControlAgent.Tally.TallyHttpPostHandler>();
+            sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<CloudOrc.ControlAgent.Tally.TallyHttpPostHandler>>(),
+            sp.GetRequiredService<CloudOrc.ControlAgent.Tally.TallyGatewayLog>()));
+        // agent.logs.tail: the portal reads the tally-gateway log without anybody logging into the PC.
+        builder.Services.AddSingleton<ITypedCommandHandler, CloudOrc.ControlAgent.Tally.AgentLogsTailHandler>();
+        builder.Services.AddHostedService<CloudOrc.ControlAgent.Tally.TallyPortRescanService>();
         if (tallyGatewayOptions.InventoryEnabled)
         {
             // TALLY_INVENTORY: loaded companies + AlterIDs, so the backend pulls only what changed.

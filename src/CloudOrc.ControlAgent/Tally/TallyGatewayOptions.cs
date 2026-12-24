@@ -25,14 +25,64 @@ public sealed class TallyGatewayOptions
     /// <summary>How long the discovered port list is reused before the TCP table is read again.</summary>
     public int PortDiscoveryCacheSeconds { get; set; } = 15;
 
-    /// <summary>Calls in flight per Tally port. Tally answers one request at a time; spec allows at most 2.</summary>
+    /// <summary>
+    /// TallyGateway:PortConcurrency - calls in flight per (127.0.0.1, port). Tally is single-threaded, so the default is
+    /// 1; 1-2 allowed (spec max 2). When unset, the older MaxConcurrentPerPort setting is used.
+    /// </summary>
+    public int? PortConcurrency { get; set; }
+
+    /// <summary>Older name of <see cref="PortConcurrency"/> (kept so existing appsettings keep working).</summary>
     public int MaxConcurrentPerPort { get; set; } = 1;
 
     /// <summary>Calls in flight across all ports of this server (protects a shared RDS host with many Tally users).</summary>
     public int MaxConcurrentTotal { get; set; } = 8;
 
-    /// <summary>TCP connect timeout to Tally; a refused / dead port fails fast instead of eating the whole budget.</summary>
+    /// <summary>
+    /// TallyGateway:ConnectTimeoutSec - TCP connect timeout to Tally (1-60, default 5). A refused / dead port fails
+    /// fast as TALLY_UNREACHABLE (phase connect) instead of eating the whole budget. When unset, ConnectTimeoutSeconds.
+    /// </summary>
+    public int? ConnectTimeoutSec { get; set; }
+
+    /// <summary>Older name of <see cref="ConnectTimeoutSec"/>.</summary>
     public int ConnectTimeoutSeconds { get; set; } = 5;
+
+    /// <summary>
+    /// TallyGateway:PingBeforeDataSec - before a company-scoped request, when the last successful call on that port is
+    /// older than this, a cheap "List of Companies" ping (5 s) is sent first, so a frozen Tally (dialog box) or a
+    /// company that is not open is reported in seconds instead of after timeoutSec. 0 = never ping (default 60).
+    /// </summary>
+    public int PingBeforeDataSec { get; set; } = 60;
+
+    /// <summary>
+    /// TallyGateway:StuckGraceSec - a call still running timeoutSec + this many seconds after it started is aborted
+    /// by the stuck-call watchdog (socket closed, gate released, STUCK_CALL_ABORTED logged). 1-300, default 15.
+    /// </summary>
+    public int StuckGraceSec { get; set; } = 15;
+
+    /// <summary>
+    /// TallyGateway:LogsReadableByUsers - the tally-gateway-*.log files (and a listing of the logs folder) are
+    /// readable, never writable, by the local Users group, so a non-admin can send them to support. The Control Agent's
+    /// own controlagent-*.log files stay SYSTEM/Administrators only. Default true.
+    /// </summary>
+    public bool LogsReadableByUsers { get; set; } = true;
+
+    /// <summary>Longest wait for the per-port gate (seconds), also bounded by the command's expiresAt. Default 30.</summary>
+    public int QueueWaitMaxSec { get; set; } = 30;
+
+    /// <summary>Daily tally-gateway log files kept (default 14).</summary>
+    public int GatewayLogRetainDays { get; set; } = 14;
+
+    /// <summary>Largest size of one tally-gateway log file in MB before it rolls to a numbered file (default 50).</summary>
+    public int GatewayLogMaxFileMb { get; set; } = 50;
+
+    /// <summary>How often the Tally port allowlist is re-read even when nothing asks (seconds, default 300).</summary>
+    public int PortRescanSeconds { get; set; } = 300;
+
+    public int EffectivePortConcurrency => Math.Clamp(PortConcurrency ?? MaxConcurrentPerPort, 1, 2);
+
+    public int EffectiveConnectTimeoutSec => Math.Clamp(ConnectTimeoutSec ?? ConnectTimeoutSeconds, 1, 60);
+
+    public int EffectiveStuckGraceSec => Math.Clamp(StuckGraceSec, 1, 300);
 
     /// <summary>
     /// Optional HMAC key (base64 or hex, at least 32 bytes) shared with the API (TALLY_AGENT_COMMAND_HMAC_KEY).

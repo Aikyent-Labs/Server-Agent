@@ -27,6 +27,62 @@ public static partial class TallyCapabilities
 
     /// <summary>The agent pushes TALLY_INVENTORY messages (loaded companies + AlterIDs per Tally instance).</summary>
     public const string InventoryV1 = "tally.inventory@1";
+
+    /// <summary>
+    /// Failure results carry error.phase / error.detail and the call diagnostics (queueWaitMs, bytesSent,
+    /// bytesReceived, port, inFlight, agentVersion, timings). All fields are optional and additive to v1.
+    /// </summary>
+    public const string HttpPostDiagV1 = "tally.http.post.diag@1";
+
+    /// <summary>agent.logs.tail: the last lines of the agent's tally-gateway log (read-only, allowlisted).</summary>
+    public const string LogsTailV1 = "agent.logs.tail@1";
+}
+
+/// <summary>Where a tally.http.post spent its time when it failed (error.phase).</summary>
+public static class TallyErrorPhases
+{
+    /// <summary>Waiting for the agent's own per-port gate / total slot. Nothing was sent to Tally.</summary>
+    public const string Queue = "queue";
+
+    /// <summary>The cheap "List of Companies" health request sent before a company-scoped data request.</summary>
+    public const string Ping = "ping";
+
+    /// <summary>Opening the TCP connection to 127.0.0.1:port. Nothing was sent to Tally.</summary>
+    public const string Connect = "connect";
+
+    /// <summary>Writing the request. Tally may have received part or all of it.</summary>
+    public const string Send = "send";
+
+    /// <summary>Request fully sent; waiting for the first byte of the answer.</summary>
+    public const string FirstByte = "first_byte";
+
+    /// <summary>Answer started; reading the rest of it.</summary>
+    public const string Read = "read";
+}
+
+/// <summary>error.detail: a finer reason inside an error code.</summary>
+public static class TallyErrorDetails
+{
+    /// <summary>AGENT_ERROR: the company named in SVCURRENTCOMPANY is not open in TallyPrime (nothing was sent).</summary>
+    public const string CompanyNotLoaded = "COMPANY_NOT_LOADED";
+
+    /// <summary>TALLY_TIMEOUT: the health ping got no answer (TallyPrime frozen, usually a dialog box).</summary>
+    public const string TallyNotResponding = "TALLY_NOT_RESPONDING";
+
+    /// <summary>TALLY_TIMEOUT: TallyPrime answers the health ping but not this request.</summary>
+    public const string RequestNotAnswered = "REQUEST_NOT_ANSWERED";
+
+    /// <summary>TALLY_TIMEOUT: Tally closed the connection before a complete answer.</summary>
+    public const string ConnectionClosed = "CONNECTION_CLOSED";
+
+    /// <summary>TALLY_TIMEOUT: the call outlived timeoutSec + StuckGraceSec; the agent aborted the socket.</summary>
+    public const string StuckCallAborted = "STUCK_CALL_ABORTED";
+
+    /// <summary>AGENT_ERROR: the Control Agent is stopping; the call was abandoned.</summary>
+    public const string AgentStopping = "AGENT_STOPPING";
+
+    /// <summary>AGENT_ERROR: Tally answered something that is not HTTP/1.x.</summary>
+    public const string BadResponse = "BAD_RESPONSE";
 }
 
 /// <summary>Unsolicited agent → backend messages of the Tally feature.</summary>
@@ -119,6 +175,57 @@ public sealed class TallyHttpPostError
     [JsonPropertyName("code")] public required string Code { get; init; }
 
     [JsonPropertyName("message")] public string? Message { get; init; }
+
+    /// <summary>queue | ping | connect | send | first_byte | read (<see cref="TallyErrorPhases"/>). Optional (diag@1).</summary>
+    [JsonPropertyName("phase")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Phase { get; init; }
+
+    /// <summary>Finer reason, e.g. COMPANY_NOT_LOADED (<see cref="TallyErrorDetails"/>). Optional (diag@1).</summary>
+    [JsonPropertyName("detail")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Detail { get; init; }
+
+    /// <summary>Company named in the request (SVCURRENTCOMPANY / svCurrentCompany), when the agent could read it.</summary>
+    [JsonPropertyName("company")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Company { get; init; }
+
+    /// <summary>Whether that company was open in TallyPrime at the last company-list read (null = unknown).</summary>
+    [JsonPropertyName("companyLoaded")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? CompanyLoaded { get; init; }
+
+    /// <summary>The health ping before this request answered (null = no ping was sent).</summary>
+    [JsonPropertyName("pingOk")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? PingOk { get; init; }
+}
+
+/// <summary>Per-phase timings of one call in milliseconds (diag@1). Absent phases were not reached.</summary>
+public sealed class TallyCallTimings
+{
+    [JsonPropertyName("queueMs")] public long QueueMs { get; init; }
+
+    [JsonPropertyName("pingMs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? PingMs { get; init; }
+
+    [JsonPropertyName("connectMs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ConnectMs { get; init; }
+
+    [JsonPropertyName("sendMs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? SendMs { get; init; }
+
+    [JsonPropertyName("firstByteMs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? FirstByteMs { get; init; }
+
+    [JsonPropertyName("readMs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ReadMs { get; init; }
 }
 
 /// <summary>Typed result (spec §4), carried in TypedCommandAcceptance.data.</summary>
@@ -153,6 +260,40 @@ public sealed class TallyHttpPostResult
     [JsonPropertyName("error")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TallyHttpPostError? Error { get; init; }
+
+    // ---- diag@1: optional, additive call diagnostics (absent on results of older agents) ----
+
+    /// <summary>Time spent waiting for the agent's own per-port gate before anything was sent.</summary>
+    [JsonPropertyName("queueWaitMs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? QueueWaitMs { get; init; }
+
+    /// <summary>Bytes written to Tally (request line + headers + body), ping excluded.</summary>
+    [JsonPropertyName("bytesSent")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? BytesSent { get; init; }
+
+    /// <summary>Bytes read from Tally (status line + headers + body), ping excluded.</summary>
+    [JsonPropertyName("bytesReceived")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? BytesReceived { get; init; }
+
+    [JsonPropertyName("port")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Port { get; init; }
+
+    /// <summary>Calls in flight on this port when this one finished (itself included).</summary>
+    [JsonPropertyName("inFlight")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? InFlight { get; init; }
+
+    [JsonPropertyName("agentVersion")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AgentVersion { get; init; }
+
+    [JsonPropertyName("timings")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TallyCallTimings? Timings { get; init; }
 
     public static TallyHttpPostResult Fail(string code, string? message, long latencyMs = 0) =>
         new() { Ok = false, Error = new TallyHttpPostError { Code = code, Message = message }, LatencyMs = latencyMs };
@@ -203,8 +344,19 @@ public sealed class TallyInventoryInstance
 
     [JsonPropertyName("processName")] public string? ProcessName { get; init; }
 
+    /// <summary>File/product version of the Tally executable that owns the port (null = unknown).</summary>
+    [JsonPropertyName("productVersion")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProductVersion { get; init; }
+
     /// <summary>Tally answered the company-list request this round.</summary>
     [JsonPropertyName("reachable")] public bool Reachable { get; init; }
+
+    /// <summary>
+    /// The company-list XML request was answered with a parseable XML envelope this round, over the SAME HTTP path
+    /// the data commands use (a broken data path can no longer look healthy).
+    /// </summary>
+    [JsonPropertyName("answersXml")] public bool AnswersXml { get; init; }
 
     /// <summary>Port busy this round: companies are the last known values.</summary>
     [JsonPropertyName("stale")] public bool Stale { get; init; }

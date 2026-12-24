@@ -28,4 +28,15 @@ public sealed class OutgoingMessageChannel
 
     public IAsyncEnumerable<string> ReadAllAsync(CancellationToken cancellationToken) =>
         _channel.Reader.ReadAllAsync(cancellationToken);
+
+    /// <summary>Waits until a message is queued (false = channel completed).</summary>
+    public ValueTask<bool> WaitToReadAsync(CancellationToken cancellationToken) => _channel.Reader.WaitToReadAsync(cancellationToken);
+
+    /// <summary>The next message WITHOUT removing it: it is only removed (<see cref="Commit"/>) after it was sent, so a
+    /// COMMAND_RESULT is never lost when the connection drops while it is being sent - it goes out after reconnect
+    /// (same commandId; the backend dedups).</summary>
+    public bool TryPeek(out string json) => _channel.Reader.TryPeek(out json!);
+
+    /// <summary>Removes the message last returned by <see cref="TryPeek"/> (single reader).</summary>
+    public bool Commit() => _channel.Reader.TryRead(out _);
 }

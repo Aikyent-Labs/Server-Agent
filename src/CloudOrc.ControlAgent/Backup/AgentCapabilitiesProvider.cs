@@ -93,6 +93,9 @@ public sealed class AgentCapabilitiesProvider : IAgentCapabilitiesProvider
             // Integration Bridge: typed Tally HTTP (tally.http.post) instead of a PowerShell script per call.
             caps.Add(Agent.Contracts.Tally.TallyCapabilities.HttpPostV1);
             caps.Add(Agent.Contracts.Tally.TallyCapabilities.HttpPostGzipV1);
+            // Failure results carry error.phase / detail + queueWaitMs, bytes, port, inFlight, agentVersion, timings.
+            caps.Add(Agent.Contracts.Tally.TallyCapabilities.HttpPostDiagV1);
+            caps.Add(Agent.Contracts.Tally.TallyCapabilities.LogsTailV1);
             if (tallyGatewayOptions.Value.InventoryEnabled)
             {
                 caps.Add(Agent.Contracts.Tally.TallyCapabilities.InventoryV1);

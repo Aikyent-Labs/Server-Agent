@@ -46,6 +46,19 @@ public sealed class ControlAgentHealthSnapshot
     [JsonConverter(typeof(JsonStringEnumConverter))]
     public BackendConnectionState BackendConnectionState { get; init; } = BackendConnectionState.Disabled;
 
+    /// <summary>Tally gateway calls running right now (absent = none).</summary>
+    [JsonPropertyName("tallyCallsInFlight")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? TallyCallsInFlight { get; init; }
+
+    /// <summary>
+    /// Until when the running Tally calls may legitimately run (their limit + stuck grace). The Watchdog does not
+    /// restart the Control Agent before this instant; after it the stuck-call watchdog has already aborted them.
+    /// </summary>
+    [JsonPropertyName("tallyCallProtectedUntil")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? TallyCallProtectedUntil { get; init; }
+
     [JsonPropertyName("generatedAt")]
     public required DateTimeOffset GeneratedAt { get; init; }
 }

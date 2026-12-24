@@ -29,6 +29,7 @@ public sealed class TallyHttpPostHandler : ITypedCommandHandler, IInboxResultCom
     private readonly byte[]? _hmacKey;
     private readonly bool _allowUnsignedWithKey;
     private readonly int _inboxBodyRetainBytes;
+    private readonly TallyGatewayLog? _log;
 
     public TallyHttpPostHandler(
         TallyRequestValidator validator,
@@ -37,8 +38,10 @@ public sealed class TallyHttpPostHandler : ITypedCommandHandler, IInboxResultCom
         AgentIdentity identity,
         TimeProvider time,
         IOptions<TallyGatewayOptions> options,
-        ILogger<TallyHttpPostHandler> logger)
+        ILogger<TallyHttpPostHandler> logger,
+        TallyGatewayLog? log = null)
     {
+        _log = log;
         _validator = validator;
         _ports = ports;
         _gateway = gateway;
@@ -72,19 +75,43 @@ public sealed class TallyHttpPostHandler : ITypedCommandHandler, IInboxResultCom
             if (!validation.Ok)
             {
                 _logger.LogWarning("Refused tally.http.post {CommandId}: {Code}", context.CommandId, validation.Code);
-                result = TallyHttpPostResult.Fail(validation.Code!, validation.Message);
+                result = new TallyHttpPostResult
+                {
+                    Ok = false,
+                    Error = new TallyHttpPostError { Code = validation.Code!, Message = validation.Message, Phase = TallyErrorPhases.Queue },
+                    QueueWaitMs = 0,
+                    BytesSent = 0,
+                    BytesReceived = 0,
+                    Port = TryPort(parameters.RootElement),
+                    AgentVersion = _identity.AgentVersion
+                };
+                _log?.Write(new TallyGatewayLogEntry
+                {
+                    Timestamp = _time.GetUtcNow(),
+                    Event = "refused",
+                    CommandId = context.CommandId,
+                    CommandType = context.CommandType,
+                    Port = result.Port,
+                    Result = validation.Code,
+                    Phase = TallyErrorPhases.Queue,
+                    Message = validation.Message,
+                    LatencyMs = 0,
+                    AgentVersion = _identity.AgentVersion
+                });
             }
             else
             {
-                result = await _gateway.PostAsync(validation.Request!, cancellationToken).ConfigureAwait(false);
-                if (validation.Request!.AcceptEncoding == TallyBodyEncodings.Gzip)
+                var request = validation.Request!;
+                var info = new TallyCallInfo(context.CommandId, context.CommandType, TallyRequestCompany.Read(request.Body, request.ContentType));
+                result = await _gateway.PostAsync(request, cancellationToken, waitForSlot: true, info).ConfigureAwait(false);
+                if (request.AcceptEncoding == TallyBodyEncodings.Gzip)
                 {
                     result = GzipBody(result);
                 }
 
                 _logger.LogDebug(
-                    "tally.http.post {CommandId} port={Port} ok={Ok} status={Status} {Latency}ms truncated={Truncated} code={Code}",
-                    context.CommandId, validation.Request!.Port, result.Ok, result.HttpStatus, result.LatencyMs, result.Truncated, result.Error?.Code);
+                    "tally.http.post {CommandId} port={Port} ok={Ok} status={Status} {Latency}ms truncated={Truncated} code={Code} phase={Phase}",
+                    context.CommandId, request.Port, result.Ok, result.HttpStatus, result.LatencyMs, result.Truncated, result.Error?.Code, result.Error?.Phase);
             }
         }
 
@@ -157,9 +184,19 @@ public sealed class TallyHttpPostHandler : ITypedCommandHandler, IInboxResultCom
             Truncated = result.Truncated,
             BodyBase64 = Convert.ToBase64String(buffer.GetBuffer(), 0, (int)buffer.Length),
             BodySha256 = result.BodySha256,
-            BodyEncoding = TallyBodyEncodings.Gzip
+            BodyEncoding = TallyBodyEncodings.Gzip,
+            QueueWaitMs = result.QueueWaitMs,
+            BytesSent = result.BytesSent,
+            BytesReceived = result.BytesReceived,
+            Port = result.Port,
+            InFlight = result.InFlight,
+            AgentVersion = result.AgentVersion,
+            Timings = result.Timings
         };
     }
+
+    private static int? TryPort(JsonElement parameters) =>
+        parameters.ValueKind == JsonValueKind.Object && parameters.TryGetProperty("port", out var p) && p.TryGetInt32(out var port) ? port : null;
 
     /// <summary>The signed "parametersJson" text when present (exactly what was signature-checked), else "parameters".</summary>
     public static JsonDocument ReadParameters(string rawJson)
