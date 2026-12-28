@@ -23,6 +23,7 @@ public sealed class ConnectorWorker(
     ConnectorStore store,
     DetectionService detection,
     PartySyncService partySync,
+    DocRecordsService docRecords,
     PdfAttachmentService pdfs,
     TallyEndpoint endpoint,
     TallyPortDiscovery? discovery,
@@ -151,29 +152,39 @@ public sealed class ConnectorWorker(
         var delay = config?.PollSeconds is int s ? TimeSpan.FromSeconds(Math.Clamp(s, 15, 3600)) : defaultDelay;
 
         // 3. PDFs for events detected in earlier polls (before detection, so a new event gets 2 full polls).
+        IReadOnlyList<TallyCompany> printable = reachable ? companies : [];
         if (!string.IsNullOrWhiteSpace(options.Value.PdfExportFolder) || store.AwaitingPdf().Count > 0)
         {
-            await pdfs.ProcessAsync(ct).ConfigureAwait(false);
+            await pdfs.ProcessAsync(printable, config, justDetected: false, ct).ConfigureAwait(false);
         }
 
         // 4. Detection + party sync per watched company.
         if (reachable && config is not null)
         {
             var enabled = config.EnabledEventTypes();
+            var printTypes = enabled.Where(config.PrintsFor).ToHashSet(StringComparer.Ordinal);
             foreach (var company in companies.Where(c => config.WatchesCompany(c.Guid)))
             {
                 try
                 {
-                    await detection.ProcessCompanyAsync(connectorId, company, enabled, ct).ConfigureAwait(false);
+                    await detection.ProcessCompanyAsync(connectorId, company, enabled, printTypes, ct).ConfigureAwait(false);
                     if (runtime.IsActivated)
                     {
                         await partySync.SyncIfDueAsync(company, ct).ConfigureAwait(false);
+                        // AikyDoc: invoices / notes as business records (only when CloudOrc says AikyDoc is on)
+                        await docRecords.SyncIfDueAsync(company, config, ct).ConfigureAwait(false);
                     }
                 }
                 catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or TallyResponseException && !ct.IsCancellationRequested)
                 {
                     logger.LogWarning("Company {Company}: {Error}", company.Name, ex.Message);
                 }
+            }
+
+            // 5. Tally's own invoice print for the events just found, so they need not wait for the next poll.
+            if (printTypes.Count > 0)
+            {
+                await pdfs.ProcessAsync(companies, config, justDetected: true, ct).ConfigureAwait(false);
             }
         }
         else if (config is null)

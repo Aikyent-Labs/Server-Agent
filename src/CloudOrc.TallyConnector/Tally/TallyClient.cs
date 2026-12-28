@@ -73,6 +73,10 @@ public interface ITallyGateway
     Task<IReadOnlyList<TallyCompany>> GetCompaniesAsync(CancellationToken cancellationToken);
     Task<IReadOnlyList<TallyVoucher>> GetVouchersSinceAsync(string companyName, long afterAlterId, DateOnly from, DateOnly to, CancellationToken cancellationToken);
     Task<IReadOnlyList<TallyLedger>> GetPartyLedgersAsync(string companyName, CancellationToken cancellationToken);
+
+    /// <summary>AikyDoc business records (light voucher read). Default: none (test doubles, older gateways).</summary>
+    Task<IReadOnlyList<DocVoucher>> GetDocVouchersSinceAsync(string companyName, long afterAlterId, DateOnly from, DateOnly to, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<DocVoucher>>([]);
 }
 
 public sealed class TallyGateway(ITallyTransport transport, ILogger<TallyGateway> logger) : ITallyGateway
@@ -84,6 +88,9 @@ public sealed class TallyGateway(ITallyTransport transport, ILogger<TallyGateway
 
     public async Task<IReadOnlyList<TallyVoucher>> GetVouchersSinceAsync(string companyName, long afterAlterId, DateOnly from, DateOnly to, CancellationToken cancellationToken) =>
         TallyXmlParser.ParseVouchers(await transport.PostAsync(TallyRequests.VouchersSince(companyName, afterAlterId, from, to), cancellationToken).ConfigureAwait(false));
+
+    public async Task<IReadOnlyList<DocVoucher>> GetDocVouchersSinceAsync(string companyName, long afterAlterId, DateOnly from, DateOnly to, CancellationToken cancellationToken) =>
+        TallyXmlParser.ParseDocVouchers(await transport.PostAsync(TallyRequests.DocVouchersSince(companyName, afterAlterId, from, to), cancellationToken).ConfigureAwait(false));
 
     public async Task<IReadOnlyList<TallyLedger>> GetPartyLedgersAsync(string companyName, CancellationToken cancellationToken)
     {

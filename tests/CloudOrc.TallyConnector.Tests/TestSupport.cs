@@ -108,6 +108,24 @@ internal sealed class FakeApi : ICloudOrcApi
 
     public Task<ApiResult<DocumentResponse>> UploadDocumentAsync(string filePath, CancellationToken cancellationToken) =>
         Task.FromResult(new ApiResult<DocumentResponse>(200, new DocumentResponse("doc-1"), null, null));
+
+    public List<(string Html, string FileName)> UploadedPrints { get; } = [];
+    public ApiResult<DocumentResponse> PrintUpload { get; set; } = new(200, new DocumentResponse("doc-print-1"), null, null);
+
+    public Task<ApiResult<DocumentResponse>> UploadPrintAsync(string html, string fileName, CancellationToken cancellationToken)
+    {
+        UploadedPrints.Add((html, fileName));
+        return Task.FromResult(PrintUpload);
+    }
+
+    public List<DocRecordsRequest> SentDocRecords { get; } = [];
+    public int DocRecordsStatus { get; set; } = 200;
+
+    public Task<ApiResult<object>> SendDocRecordsAsync(DocRecordsRequest request, CancellationToken cancellationToken)
+    {
+        SentDocRecords.Add(request);
+        return Task.FromResult(new ApiResult<object>(DocRecordsStatus, null, null, DocRecordsStatus == 200 ? null : "refused"));
+    }
 }
 
 internal sealed class FakeTally : ITallyGateway
@@ -127,4 +145,15 @@ internal sealed class FakeTally : ITallyGateway
 
     public Task<IReadOnlyList<TallyLedger>> GetPartyLedgersAsync(string companyName, CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<TallyLedger>>(Ledgers.ToList());
+
+    public List<DocVoucher> DocVouchers { get; } = [];
+    public List<(long After, DateOnly From, DateOnly To)> DocRequests { get; } = [];
+
+    public Task<IReadOnlyList<DocVoucher>> GetDocVouchersSinceAsync(string companyName, long afterAlterId, DateOnly from, DateOnly to, CancellationToken cancellationToken)
+    {
+        DocRequests.Add((afterAlterId, from, to));
+        return Task.FromResult<IReadOnlyList<DocVoucher>>(DocVouchers
+            .Where(v => v.AlterId > afterAlterId && (v.Date is null || (v.Date >= from && v.Date <= to)))
+            .OrderBy(v => v.AlterId).ToList());
+    }
 }

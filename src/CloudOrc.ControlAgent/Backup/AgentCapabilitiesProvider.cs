@@ -86,6 +86,8 @@ public sealed class AgentCapabilitiesProvider : IAgentCapabilitiesProvider
         {
             // AikySpace one-way selective sync (sync.* typed commands + api/v1/sync control plane)
             caps.Add(Agent.Contracts.Sync.SyncCapabilities.SyncV1);
+            caps.Add(Agent.Contracts.Sync.SyncCapabilities.EstimateV1);     // sync.estimate
+            caps.Add(Agent.Contracts.Sync.SyncCapabilities.FileStatusV1);   // sync.status, sync.retry_files, checkpoint problems
         }
 
         if (tallyGatewayOptions?.Value.Enabled == true)

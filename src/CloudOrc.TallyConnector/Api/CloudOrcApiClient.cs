@@ -15,6 +15,13 @@ public interface ICloudOrcApi
     Task<ApiResult<EventsResponse>> SendEventsAsync(EventsRequest request, CancellationToken cancellationToken);
     Task<ApiResult<object>> SendPartiesAsync(PartiesRequest request, CancellationToken cancellationToken);
     Task<ApiResult<DocumentResponse>> UploadDocumentAsync(string filePath, CancellationToken cancellationToken);
+
+    /// <summary>Tally's own print of a voucher (HTML); CloudOrc turns it into the PDF. 422 = it could not.</summary>
+    Task<ApiResult<DocumentResponse>> UploadPrintAsync(string html, string fileName, CancellationToken cancellationToken);
+
+    /// <summary>AikyDoc business records. 409 = AikyDoc is not on (stop until the heartbeat says so). Default: 404 (older doubles).</summary>
+    Task<ApiResult<object>> SendDocRecordsAsync(DocRecordsRequest request, CancellationToken cancellationToken) =>
+        Task.FromResult(new ApiResult<object>(404, null, null, "not supported"));
 }
 
 /// <summary>
@@ -54,6 +61,9 @@ public sealed class CloudOrcApiClient : ICloudOrcApi, IDisposable
     public Task<ApiResult<object>> SendPartiesAsync(PartiesRequest request, CancellationToken cancellationToken) =>
         SendAsync<object>(HttpMethod.Post, "api/v1/wa-connector/parties", JsonContent.Create(request, options: ConnectorJson.Options), authenticated: true, cancellationToken);
 
+    public Task<ApiResult<object>> SendDocRecordsAsync(DocRecordsRequest request, CancellationToken cancellationToken) =>
+        SendAsync<object>(HttpMethod.Post, "api/v1/wa-connector/doc-records", JsonContent.Create(request, options: ConnectorJson.Options), authenticated: true, cancellationToken);
+
     public async Task<ApiResult<DocumentResponse>> UploadDocumentAsync(string filePath, CancellationToken cancellationToken)
     {
         byte[] bytes;
@@ -76,6 +86,21 @@ public sealed class CloudOrcApiClient : ICloudOrcApi, IDisposable
         var file = new ByteArrayContent(bytes);
         file.Headers.ContentType = new MediaTypeHeaderValue("application/pdf");
         form.Add(file, "file", Path.GetFileName(filePath));
+        return await SendAsync<DocumentResponse>(HttpMethod.Post, "api/v1/wa-connector/documents", form, authenticated: true, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ApiResult<DocumentResponse>> UploadPrintAsync(string html, string fileName, CancellationToken cancellationToken)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(html);
+        if (bytes.Length > MaxDocumentBytes)
+        {
+            return new ApiResult<DocumentResponse>(413, null, null, "print larger than 5 MB");
+        }
+
+        var form = new MultipartFormDataContent();
+        var file = new ByteArrayContent(bytes);
+        file.Headers.ContentType = new MediaTypeHeaderValue("text/html") { CharSet = "utf-8" };
+        form.Add(file, "file", fileName);
         return await SendAsync<DocumentResponse>(HttpMethod.Post, "api/v1/wa-connector/documents", form, authenticated: true, cancellationToken).ConfigureAwait(false);
     }
 

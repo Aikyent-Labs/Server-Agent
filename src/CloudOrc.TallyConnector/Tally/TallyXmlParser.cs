@@ -107,10 +107,88 @@ public static partial class TallyXmlParser
                 DueDate = dueDate,
                 IsCancelled = IsYes(Child(v, "ISCANCELLED")),
                 IsOptional = IsYes(Child(v, "ISOPTIONAL")),
+                Items = InventoryItems(v),
+                Charges = OtherLedgerLines(v, party),
             });
         }
 
         return list;
+    }
+
+    /// <summary>Answer to <see cref="TallyRequests.DocVouchersSince"/>. GSTIN: the voucher's, else the party ledger's.</summary>
+    public static IReadOnlyList<DocVoucher> ParseDocVouchers(string xml)
+    {
+        var doc = Load(xml);
+        ThrowOnError(doc);
+        var list = new List<DocVoucher>();
+        foreach (var v in Objects(doc, "VOUCHER"))
+        {
+            var guid = Child(v, "GUID");
+            if (string.IsNullOrEmpty(guid))
+            {
+                continue;
+            }
+
+            var date = ParseDate(Child(v, "DATE"));
+            var party = Child(v, "PARTYLEDGERNAME");
+            var (amount, _) = PartyAmountAndDueDate(v, party, date);
+            var gstin = Child(v, "PARTYGSTIN");
+            if (string.IsNullOrWhiteSpace(gstin))
+            {
+                gstin = Child(v, "CLOUDORCLEDGERGSTIN");
+            }
+
+            list.Add(new DocVoucher(
+                guid,
+                ParseLong(Child(v, "ALTERID")) ?? 0,
+                Child(v, "VOUCHERNUMBER"),
+                date,
+                Child(v, "CLOUDORCPARENTTYPE"),
+                Child(v, "VOUCHERTYPENAME") ?? Attr(v, "VCHTYPE"),
+                party,
+                string.IsNullOrWhiteSpace(gstin) ? null : gstin.Trim().ToUpperInvariant(),
+                amount ?? Abs(ParseAmount(Child(v, "AMOUNT"))),
+                IsYes(Child(v, "ISCANCELLED")),
+                IsYes(Child(v, "ISOPTIONAL"))));
+        }
+
+        return list;
+    }
+
+    /// <summary>Answer to <see cref="TallyRequests.VoucherByGuid"/>: the voucher with exactly this GUID, or null.</summary>
+    public static PrintableVoucher? ParsePrintableVoucher(string xml, string voucherGuid)
+    {
+        var doc = Load(xml);
+        ThrowOnError(doc);
+        var matches = Objects(doc, "VOUCHER")
+            .Where(v => string.Equals(Child(v, "GUID"), voucherGuid, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (matches.Count != 1)
+        {
+            return null;
+        }
+
+        var v = matches[0];
+        var view = Child(v, "PERSISTEDVIEW") ?? Attr(v, "OBJVIEW");
+        return new PrintableVoucher(
+            voucherGuid,
+            ParseLong(Child(v, "MASTERID")) ?? 0,
+            Child(v, "VOUCHERNUMBER"),
+            IsYes(Child(v, "ISINVOICE")) || (view?.Contains("Invoice", StringComparison.OrdinalIgnoreCase) ?? false),
+            IsYes(Child(v, "ISCANCELLED")));
+    }
+
+    /// <summary>Answer to <see cref="TallyRequests.InvoicePrintReportProbe"/>: true when Tally has the report.</summary>
+    public static bool ParseReportExists(string xml)
+    {
+        var doc = Load(xml);
+        if (ErrorText(doc) is not null)
+        {
+            return false;
+        }
+
+        var status = Descendants(doc.Root, "STATUS").Select(s => s.Value.Trim()).FirstOrDefault();
+        return status == "1";
     }
 
     public static IReadOnlyList<TallyLedger> ParseLedgers(string xml)
@@ -155,9 +233,11 @@ public static partial class TallyXmlParser
 
     private static (decimal? Amount, DateOnly? DueDate) PartyAmountAndDueDate(XElement voucher, string? partyName, DateOnly? voucherDate)
     {
-        var entries = voucher.Elements()
-            .Where(e => NameIs(e, "ALLLEDGERENTRIES.LIST") || NameIs(e, "LEDGERENTRIES.LIST"))
-            .ToList();
+        // Tally exports an invoice-mode voucher's ledger lines TWICE: under ALLLEDGERENTRIES.LIST and again under
+        // LEDGERENTRIES.LIST. Summing both doubled the party amount (₹54,280 was sent as ₹1,08,560). Use one list:
+        // ALLLEDGERENTRIES when present (it is the complete one), else LEDGERENTRIES.
+        var all = voucher.Elements().Where(e => NameIs(e, "ALLLEDGERENTRIES.LIST")).ToList();
+        var entries = all.Count > 0 ? all : voucher.Elements().Where(e => NameIs(e, "LEDGERENTRIES.LIST")).ToList();
         decimal? sum = null;
         DateOnly? due = null;
         foreach (var entry in entries)
@@ -192,6 +272,50 @@ public static partial class TallyXmlParser
 
         return (Abs(sum), due);
     }
+
+    /// <summary>Stock lines of an invoice-mode voucher (ALLINVENTORYENTRIES.LIST), amounts as positive numbers.</summary>
+    private static IReadOnlyList<VoucherItem> InventoryItems(XElement voucher) =>
+        voucher.Elements()
+            .Where(e => NameIs(e, "ALLINVENTORYENTRIES.LIST") || NameIs(e, "INVENTORYENTRIES.LIST"))
+            .Select(e => new VoucherItem(
+                Child(e, "STOCKITEMNAME") ?? "",
+                Blank(Child(e, "GSTHSNNAME")),
+                Blank(Child(e, "BILLEDQTY")) ?? Blank(Child(e, "ACTUALQTY")),
+                Blank(Child(e, "RATE")),
+                Abs(ParseAmount(Child(e, "AMOUNT")))))
+            .Where(i => i.Name.Length > 0)
+            .GroupBy(i => i.Name + "|" + i.Amount) // the same list can come twice (ALL… and plain)
+            .Select(g => g.First())
+            .ToList();
+
+    /// <summary>Ledger lines other than the party (one list, like the party amount), amounts as positive numbers.</summary>
+    private static IReadOnlyList<VoucherCharge> OtherLedgerLines(XElement voucher, string? partyName)
+    {
+        var all = voucher.Elements().Where(e => NameIs(e, "ALLLEDGERENTRIES.LIST")).ToList();
+        var entries = all.Count > 0 ? all : voucher.Elements().Where(e => NameIs(e, "LEDGERENTRIES.LIST")).ToList();
+        var list = new List<VoucherCharge>();
+        foreach (var entry in entries)
+        {
+            var ledger = Child(entry, "LEDGERNAME");
+            if (string.IsNullOrWhiteSpace(ledger) || IsYes(Child(entry, "ISPARTYLEDGER")) ||
+                (partyName is not null && string.Equals(ledger, partyName, StringComparison.OrdinalIgnoreCase)))
+            {
+                continue;
+            }
+
+            var amount = ParseAmount(Child(entry, "AMOUNT"));
+            if (amount is null or 0)
+            {
+                continue;
+            }
+
+            list.Add(new VoucherCharge(ledger, Math.Abs(amount.Value)));
+        }
+
+        return list;
+    }
+
+    private static string? Blank(string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
 
     /// <summary>BILLCREDITPERIOD: "30 Days" (relative to the voucher date) or an absolute date, as text or P="…".</summary>
     internal static DateOnly? DueDateFrom(XElement? period, DateOnly? voucherDate)

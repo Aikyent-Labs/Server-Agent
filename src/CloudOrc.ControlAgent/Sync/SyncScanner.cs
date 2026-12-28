@@ -1,11 +1,16 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
+using CloudOrc.Agent.Contracts.Sync;
 
 namespace CloudOrc.ControlAgent.Sync;
 
 public sealed record ScannedFile(string RelPath, long Size, long MtimeTicks, DateTimeOffset ModifiedAt, string Sha256, bool Rehashed, string? FileId = null);
 
-public sealed record ScanOutcome(List<ScannedFile> Files, int Locked, int ChangedDuringRead, int Errors, int Skipped, bool RootMissing, long Bytes, long DurationMs);
+public sealed record ScanOutcome(List<ScannedFile> Files, int Locked, int ChangedDuringRead, int Errors, int Skipped, bool RootMissing, long Bytes, long DurationMs)
+{
+    /// <summary>The files (and folders) behind Locked / ChangedDuringRead / Errors, capped at <see cref="SyncScanner.MaxProblems"/>.</summary>
+    public List<ScanProblem> Problems { get; init; } = [];
+}
 
 /// <summary>Simple byte-rate limiter (token bucket over wall-clock time).</summary>
 public sealed class ByteRateLimiter(Func<double> bytesPerSecond)
@@ -51,6 +56,7 @@ public sealed class ByteRateLimiter(Func<double> bytesPerSecond)
 public static class SyncScanner
 {
     public const int MaxFilesPerRoot = 500_000;
+    public const int MaxProblems = SyncStore.MaxProblemsPerRoot;
 
     public static async Task<ScanOutcome> ScanAsync(
         string root,
@@ -61,6 +67,15 @@ public static class SyncScanner
     {
         var sw = Stopwatch.StartNew();
         var files = new List<ScannedFile>();
+        var problems = new List<ScanProblem>();
+        void Problem(string rel, string reason, string? detail, long? size)
+        {
+            if (problems.Count < MaxProblems)
+            {
+                problems.Add(new ScanProblem(rel, reason, detail, size));
+            }
+        }
+
         int locked = 0, changed = 0, errors = 0, skipped = 0;
         long bytes = 0;
         if (!Directory.Exists(root))
@@ -83,6 +98,8 @@ public static class SyncScanner
             catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException)
             {
                 errors++;
+                var relDir = Path.GetRelativePath(root, dir.FullName).Replace('\\', '/');
+                Problem(relDir, SyncProblemReasons.FolderUnreadable, ex.GetType().Name, null); // "." = the root itself
                 continue;
             }
 
@@ -124,6 +141,7 @@ public static class SyncScanner
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
                     errors++;
+                    Problem(rel, SyncProblemReasons.Unreadable, ex.GetType().Name, null);
                     continue;
                 }
 
@@ -144,18 +162,21 @@ public static class SyncScanner
                         break;
                     case HashResult.Locked:
                         locked++;
+                        Problem(rel, SyncProblemReasons.Locked, "in use by another program", size);
                         break;
                     case HashResult.Changed:
                         changed++;
+                        Problem(rel, SyncProblemReasons.ChangedDuringRead, "file was being written", size);
                         break;
                     default:
                         errors++;
+                        Problem(rel, SyncProblemReasons.Unreadable, "could not be read", size);
                         break;
                 }
             }
         }
 
-        return new ScanOutcome(files, locked, changed, errors, skipped, false, bytes, sw.ElapsedMilliseconds);
+        return new ScanOutcome(files, locked, changed, errors, skipped, false, bytes, sw.ElapsedMilliseconds) { Problems = problems };
     }
 
     public enum HashResult

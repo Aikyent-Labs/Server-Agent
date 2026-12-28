@@ -493,6 +493,9 @@ if (backendOptions.Enabled)
         builder.Services.AddSingleton<ITypedCommandHandler, SyncResumeHandler>();
         builder.Services.AddSingleton<ITypedCommandHandler, SyncRescanHandler>();
         builder.Services.AddSingleton<ITypedCommandHandler, SyncRevokeHandler>();
+        builder.Services.AddSingleton<ITypedCommandHandler, SyncEstimateHandler>();     // AikyDoc §04A bulk estimate
+        builder.Services.AddSingleton<ITypedCommandHandler, SyncStatusHandler>();       // AikyDoc SA-02 per-file status
+        builder.Services.AddSingleton<ITypedCommandHandler, SyncRetryFilesHandler>();   // AikyDoc ST-10 retry failed only
     }
 
     if (tallyOptions.Enabled && OperatingSystem.IsWindows())
