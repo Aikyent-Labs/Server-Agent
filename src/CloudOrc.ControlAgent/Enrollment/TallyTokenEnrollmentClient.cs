@@ -44,7 +44,7 @@ public sealed class TallyTokenEnrollmentClient(HttpClient httpClient)
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
-            return EnrollmentOutcome.Failure($"Could not reach CloudOrc ({token.ApiBase}): {ex.Message}");
+            return EnrollmentOutcome.Failure($"Could not reach CloudOrc ({token.ApiBase}). Check the internet connection and try again. ({ex.Message})");
         }
 
         using (response)
@@ -54,7 +54,10 @@ public sealed class TallyTokenEnrollmentClient(HttpClient httpClient)
                 var serverMessage = await ReadErrorMessageAsync(response, cancellationToken).ConfigureAwait(false);
                 return EnrollmentOutcome.Failure(serverMessage ?? response.StatusCode switch
                 {
-                    HttpStatusCode.BadRequest or HttpStatusCode.NotFound => "This Tally token is not known to CloudOrc. Copy it again from the portal.",
+                    // CloudOrc always explains a refused token itself (serverMessage). A bare 400/404/5xx comes from
+                    // something in between - a stopped tunnel, a proxy, a wrong address - so never blame the token.
+                    HttpStatusCode.BadRequest or HttpStatusCode.NotFound or >= HttpStatusCode.InternalServerError =>
+                        $"The CloudOrc server is not reachable at {token.ApiBase} right now (answer {(int)response.StatusCode}). The token was not checked. Try again later, or create a new token if the CloudOrc address has changed.",
                     HttpStatusCode.Gone => "This Tally token was revoked in CloudOrc. Ask for a new token.",
                     HttpStatusCode.Conflict => "This Tally token is already connected to another computer. Use \"Release system\" in the CloudOrc portal first.",
                     HttpStatusCode.TooManyRequests => "Too many attempts. Wait a few minutes and try again.",

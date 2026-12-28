@@ -27,8 +27,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private bool _reconnectRequested;
     private bool _linkTallyRequested;
     private string? _lastActivationError;
+    private readonly RegisteredWaitHandle? _showRegistration;
 
-    public TrayApplicationContext(StatusPipeClient client)
+    public TrayApplicationContext(StatusPipeClient client, EventWaitHandle? showSignal = null, bool showAtStart = false)
     {
         _client = client;
 
@@ -94,11 +95,33 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         Apply(_model);
         PollNow();
+
+        if (showSignal is not null)
+        {
+            _showRegistration = ThreadPool.RegisterWaitForSingleObject(
+                showSignal,
+                (_, _) => _ui.Post(_ =>
+                {
+                    if (!_shutdown.IsCancellationRequested)
+                    {
+                        ShowStatusWindow();
+                    }
+                }, null),
+                null,
+                Timeout.Infinite,
+                executeOnlyOnce: false);
+        }
+
+        if (showAtStart)
+        {
+            ShowStatusWindow();
+        }
     }
 
     protected override void ExitThreadCore()
     {
         _shutdown.Cancel();
+        _showRegistration?.Unregister(null);
         _pollTimer.Stop();
         _notifyIcon.Visible = false;
         _notifyIcon.Dispose();

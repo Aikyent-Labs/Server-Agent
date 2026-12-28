@@ -115,6 +115,37 @@ public sealed class TallyAgentTokenTests
         Assert.Equal("This token is already connected to SALES-PC.", outcome.Error);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.BadGateway)]
+    public async Task An_answer_that_is_not_from_CloudOrc_never_blames_the_token(HttpStatusCode status)
+    {
+        // e.g. a stopped tunnel: 404 with an HTML page.
+        var handler = new StubHandler(_ => new HttpResponseMessage(status) { Content = new StringContent("<html>offline</html>") });
+        TallyAgentToken.TryParse(Local(), out var token, out _);
+
+        var outcome = await new TallyTokenEnrollmentClient(new HttpClient(handler)).ConnectAsync(token!, Local(), Binding(), "1.7.0", CancellationToken.None);
+
+        Assert.False(outcome.IsSuccess);
+        Assert.Contains("not reachable", outcome.Error);
+        Assert.DoesNotContain("not known", outcome.Error);
+    }
+
+    [Fact]
+    public async Task A_token_CloudOrc_does_not_know_shows_the_CloudOrc_message()
+    {
+        var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound)
+        {
+            Content = JsonContent.Create(new { error = new { code = "TOKEN_UNKNOWN", message = "This Tally token is not known to CloudOrc." } })
+        });
+        TallyAgentToken.TryParse(Local(), out var token, out _);
+
+        var outcome = await new TallyTokenEnrollmentClient(new HttpClient(handler)).ConnectAsync(token!, Local(), Binding(), "1.7.0", CancellationToken.None);
+
+        Assert.Equal("This Tally token is not known to CloudOrc.", outcome.Error);
+    }
+
     [Fact]
     public async Task A_server_token_is_never_sent_from_a_PC()
     {

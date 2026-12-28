@@ -51,6 +51,8 @@
 ;                              links its Tally with the CloudOrc Server token (`tally-link --token`), shown on the page.
 ;   Silent: CloudOrcTallySetup.exe /VERYSILENT /MODE=local|server /TOKEN=CLT1....  An already connected PC may be
 ;   updated without a token. Exit codes: 2 no / bad token, 20 refused by CloudOrc, 21 server agent not running,
+;   (2 / 20 / 22 after a refused token: the agent IS installed and running, or keeps its earlier connection - only the
+;   connecting failed; paste the token in the status icon or run setup again.)
 ;   22 token of the other mode, 41 server mode without an enrolled (or up to date) CloudOrc Server Agent.
 ;
 ; Exit codes (checkable from a calling script): 0 = success. 2 = invalid arguments.
@@ -83,6 +85,9 @@
 #endif
 #ifndef EnsureRuntimeScript
   #define EnsureRuntimeScript "..\scripts\ensure-dotnet-runtime.ps1"
+#endif
+#ifndef AgentStatusScript
+  #define AgentStatusScript "..\scripts\get-agent-status.ps1"
 #endif
 #ifndef WorkspaceUiSourceDir
   #define WorkspaceUiSourceDir "..\dist\CloudOrcAgents-win-x64\WorkspaceUI"
@@ -181,6 +186,14 @@ Source: "{#WorkspaceUiSourceDir}\*"; DestDir: "{app}\WorkspaceUI"; Flags: ignore
 
 ; Installs the shared .NET 10 runtime once (run from PrepareToInstall, never copied to {app}).
 Source: "{#EnsureRuntimeScript}"; Flags: dontcopy
+#ifdef TallyEdition
+; Asks the installed agent whether CloudOrc still accepts this PC (an update then needs no token).
+Source: "{#AgentStatusScript}"; Flags: dontcopy
+
+[Icons]
+; Opens the status window (also when the icon is already running).
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\Tray\CloudOrc.Agent.Tray.exe"; Parameters: "--show"; Components: tray
+#endif
 
 [InstallDelete]
 ; Upgrading from a self-contained build (<= 1.6.10): Setup overwrites files but never removes old
@@ -236,6 +249,17 @@ var
   TallyTokenPage: TInputQueryWizardPage;
   // This machine is an enrolled CloudOrc server (Server Agent, not TallyLocal): only server mode is allowed.
   TallyOnServer: Boolean;
+  // Already connected PC: "update" (no token) or "connect with a new token".
+  TallyUpdatePage: TInputOptionWizardPage;
+  // CloudOrc no longer accepts the earlier connection of this PC (removed / revoked in the portal).
+  TallyConnectionRefused: Boolean;
+  // Set when the token / code was not accepted: the agent is installed anyway and can be connected later.
+  TallyConnectProblem: String;
+  TallyConnectExitCode: Integer;
+  // What PrepareToInstall stopped, so an aborted setup puts it back.
+  TallyStoppedControlAgent, TallyStoppedWatchdog, TallyClosedTray: Boolean;
+
+procedure RestoreStoppedTallyAgent(); forward;
 #endif
 
 // RaiseException does NOT reliably propagate to the process exit code when called from
@@ -248,6 +272,10 @@ external 'ExitProcess@kernel32.dll stdcall';
 
 procedure FailInstall(Message: String; ExitCode: Integer);
 begin
+#ifdef TallyEdition
+  // ExitProcess skips DeinitializeSetup: never leave a PC that was working with its agent stopped.
+  RestoreStoppedTallyAgent();
+#endif
   if not WizardSilent() then
     MsgBox(Message, mbCriticalError, MB_OK);
   Log(Message);
@@ -594,6 +622,97 @@ begin
   end;
 end;
 
+#ifdef TallyEdition
+function IsServiceStopped(ServiceName: String): Boolean;
+var
+  ResultCode: Integer;
+begin
+  Result := Exec(ExpandConstant('{cmd}'), '/c sc.exe query "' + ServiceName + '" | ' + ExpandConstant('{sys}') + '\find.exe "STOPPED" >nul', '',
+    SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+end;
+
+// Stops a service and waits until it has really ended (its files are unlocked). True = it was running before.
+function StopServiceAndWait(ServiceName: String): Boolean;
+var
+  i: Integer;
+begin
+  Result := False;
+  if not ServiceExists(ServiceName) then
+    Exit;
+  if IsServiceStopped(ServiceName) then
+    Exit;
+  Result := True;
+  RunSc('stop "' + ServiceName + '"');
+  for i := 1 to 60 do
+  begin
+    if IsServiceStopped(ServiceName) then
+      Exit;
+    Sleep(500);
+  end;
+  Log(ServiceName + ' did not stop within 30 seconds.');
+end;
+
+function RunningAsSystem(): Boolean;
+begin
+  Result := CompareText(GetUserNameString(), 'SYSTEM') = 0;
+end;
+
+// The status icon, as the signed-in user (never in the invisible session of a SYSTEM install).
+procedure StartTrayIcon(Params: String);
+var
+  ResultCode: Integer;
+  TrayExe: String;
+begin
+  TrayExe := ExpandConstant('{autopf}\CloudOrc\Agents\Tray\CloudOrc.Agent.Tray.exe');
+  if RunningAsSystem() or not FileExists(TrayExe) then
+    Exit;
+  if not ExecAsOriginalUser(TrayExe, Params, '', SW_SHOWNORMAL, ewNoWait, ResultCode) then
+    Log('The status icon could not be started: ' + SysErrorMessage(ResultCode));
+end;
+
+// Before Setup looks for files in use: close the status icon (every signed-in user) and stop both services, so the
+// user is never asked to close anything. The watchdog goes first, otherwise it restarts the agent.
+procedure CloseRunningTallyAgent();
+var
+  ResultCode: Integer;
+begin
+  if Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM CloudOrc.Agent.Tray.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+    and (ResultCode = 0) then
+    TallyClosedTray := True;
+  if StopServiceAndWait('{#WatchdogServiceName}') then
+    TallyStoppedWatchdog := True;
+  if StopServiceAndWait('{#ControlAgentServiceName}') then
+    TallyStoppedControlAgent := True;
+end;
+
+// Setup was cancelled or failed: start again what CloseRunningTallyAgent stopped.
+procedure RestoreStoppedTallyAgent();
+begin
+  if TallyStoppedControlAgent then
+  begin
+    TallyStoppedControlAgent := False;
+    if not StartServiceAndVerify('{#ControlAgentServiceName}') then
+      Log('The earlier agent could not be started again.');
+  end;
+  if TallyStoppedWatchdog then
+  begin
+    TallyStoppedWatchdog := False;
+    if not StartServiceAndVerify('{#WatchdogServiceName}') then
+      Log('The earlier watchdog could not be started again.');
+  end;
+  if TallyClosedTray then
+  begin
+    TallyClosedTray := False;
+    StartTrayIcon('');
+  end;
+end;
+
+procedure DeinitializeSetup();
+begin
+  RestoreStoppedTallyAgent();
+end;
+#endif
+
 // Reads --token "<value>", --token=<value>, or /TOKEN=<value> from the installer's own
 // command line. This is the ONLY server-specific value an administrator ever supplies -
 // no backend URL, no IP address, nothing else. Returns '' if no token was given (a valid,
@@ -740,8 +859,31 @@ begin
     Result := (TallyModeParam() = 'server') or ((TallyModeParam() = '') and TallyOnServer);
 end;
 
+// An already connected PC, and the user chose to keep its connection.
+function TallyUpdateOnly(): Boolean;
+begin
+  Result := (TallyUpdatePage <> nil) and (TallyUpdatePage.SelectedValueIndex = 0);
+end;
+
+// Asks the running agent (before anything is stopped): True = CloudOrc no longer accepts this PC.
+function InstalledAgentNeedsToken(): Boolean;
+var
+  ResultCode: Integer;
+begin
+  ExtractTemporaryFile('get-agent-status.ps1');
+  Result := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\get-agent-status.ps1') + '"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 10);
+  Log('Installed agent status check: exit ' + IntToStr(ResultCode));
+end;
+
 function TallyTokenValue(): String;
 begin
+  if TallyUpdateOnly() then
+  begin
+    Result := '';
+    Exit;
+  end;
   if (TallyTokenPage <> nil) and not WizardSilent() then
     Result := Trim(TallyTokenPage.Values[0])
   else
@@ -818,7 +960,7 @@ begin
     Msg := 'CloudOrc refused the Tally token (exit code ' + IntToStr(Result) + ').';
 end;
 
-// Local PC: a wrong token is asked again in a small dialog (Cancel = stop; connect later from the status icon).
+// Local PC: a wrong token is asked again in a small dialog ("Connect later" = finish without connecting).
 function AskTallyTokenAgain(Problem: String; var Token: String): Boolean;
 var
   Form: TSetupForm;
@@ -827,7 +969,7 @@ var
   OkButton, CancelButton: TNewButton;
 begin
   // Inno Setup 6.6+: the size is given up front, UNSCALED (Inno scales it; ScaleX here doubled it on a 150% screen).
-  Form := CreateCustomForm(480, 190, False, False);
+  Form := CreateCustomForm(480, 220, False, False);
   try
     Form.Caption := 'CloudOrc Tally Agent - Tally token';
     Info := TNewStaticText.Create(Form);
@@ -837,13 +979,14 @@ begin
     Info.Left := ScaleX(12);
     Info.Top := ScaleY(12);
     Info.Width := Form.ClientWidth - ScaleX(24);
-    Info.Height := ScaleY(90);
+    Info.Height := ScaleY(120);
     Info.Caption := Problem + #13#10#13#10 +
-      'Paste the Tally token again (CloudOrc portal > Bridge Servers > Add machine > Local PC) and press Connect.';
+      'Paste the Tally token again (CloudOrc portal > Bridge Servers > Add machine > Local PC) and press Connect. ' +
+      'Or choose Connect later: the agent is installed and you can paste the token in its status icon.';
     Edit := TNewEdit.Create(Form);
     Edit.Parent := Form;
     Edit.Left := ScaleX(12);
-    Edit.Top := ScaleY(110);
+    Edit.Top := ScaleY(140);
     Edit.Width := Form.ClientWidth - ScaleX(24);
     Edit.Text := Token;
     OkButton := TNewButton.Create(Form);
@@ -853,17 +996,17 @@ begin
     OkButton.Default := True;
     OkButton.Width := ScaleX(90);
     OkButton.Height := ScaleY(26);
-    OkButton.Left := Form.ClientWidth - ScaleX(196);
-    OkButton.Top := ScaleY(150);
+    OkButton.Left := Form.ClientWidth - ScaleX(226);
+    OkButton.Top := ScaleY(180);
     CancelButton := TNewButton.Create(Form);
     CancelButton.Parent := Form;
-    CancelButton.Caption := 'Cancel';
+    CancelButton.Caption := 'Connect later';
     CancelButton.ModalResult := mrCancel;
     CancelButton.Cancel := True;
-    CancelButton.Width := ScaleX(90);
+    CancelButton.Width := ScaleX(120);
     CancelButton.Height := ScaleY(26);
-    CancelButton.Left := Form.ClientWidth - ScaleX(102);
-    CancelButton.Top := ScaleY(150);
+    CancelButton.Left := Form.ClientWidth - ScaleX(132);
+    CancelButton.Top := ScaleY(180);
     Result := Form.ShowModal() = mrOk;
     if Result then
       Token := Trim(Edit.Text);
@@ -873,6 +1016,8 @@ begin
 end;
 
 // After the files are in place (ssPostInstall, before the service starts): connect this PC with its token.
+// A refused token never stops the installation: the problem is kept in TallyConnectProblem and an earlier
+// connection stays as it was (the agent saves a new one only after CloudOrc accepted it).
 procedure ConnectLocalPcWithToken(ControlAgentExe, Token: String);
 var
   code: Integer;
@@ -894,18 +1039,51 @@ begin
     end;
     if msgText = '' then
       msgText := 'CloudOrc refused the Tally token (exit code ' + IntToStr(code) + ').';
-    if WizardSilent() then
-      FailInstall('The Tally token was not accepted: ' + msgText, code);
-    if not AskTallyTokenAgain(msgText, Token) then
-      FailInstall('This PC was not connected to CloudOrc. Open the CloudOrc status icon and enter the Tally token, ' +
-        'or run this setup again.', 20);
+    Log('The Tally token was not accepted: ' + msgText);
+    if WizardSilent() or not AskTallyTokenAgain(msgText, Token) then
+    begin
+      TallyConnectProblem := msgText;
+      TallyConnectExitCode := code;
+      if TallyConnectExitCode <= 0 then
+        TallyConnectExitCode := 20;
+      Exit;
+    end;
   end;
+end;
+
+// Silent installs report "installed, but not connected" (2 / 20 / 22) after the agent is running.
+function GetCustomSetupExitCode(): Integer;
+begin
+  Result := TallyConnectExitCode;
+end;
+
+procedure CreateTallyUpdatePage();
+var
+  installed, choice: String;
+begin
+  if not GetVersionNumbersString(TallyInstalledAgentExe(), installed) then
+    choice := 'Install version {#MyAppVersion} and keep the connection of this PC (no token needed)'
+  else if CompareVersions(installed, '{#MyAppVersion}') = 0 then
+    choice := 'Repair version {#MyAppVersion} (keeps the connection, no token needed)'
+  else
+    choice := 'Update from ' + installed + ' to {#MyAppVersion} (keeps the connection, no token needed)';
+  TallyUpdatePage := CreateInputOptionPage(wpWelcome,
+    'Update the CloudOrc Tally Agent',
+    'This PC is already connected to CloudOrc.',
+    'Choose one:', True, False);
+  TallyUpdatePage.Add(choice);
+  TallyUpdatePage.Add('Connect this PC again with a new Tally token');
+  if Trim(GetTokenParam()) <> '' then
+    TallyUpdatePage.SelectedValueIndex := 1
+  else
+    TallyUpdatePage.SelectedValueIndex := 0;
 end;
 
 procedure InitializeWizard();
 var
-  token, msgText: String;
+  token, msgText, tokenHelp: String;
   code: Integer;
+  serverMode: Boolean;
 begin
   if WizardSilent() then
   begin
@@ -935,24 +1113,47 @@ begin
     Exit;
   end;
 
+  serverMode := TallyChosenServerMode();
+  if TallyPcAlreadyConnected() and not TallyOnServer then
+  begin
+    serverMode := False;
+    TallyConnectionRefused := InstalledAgentNeedsToken();
+    if not TallyConnectionRefused then
+      CreateTallyUpdatePage();
+  end;
+
   TallyModePage := CreateInputOptionPage(wpWelcome,
     'Where does Tally run?',
     'The CloudOrc Tally Agent connects Tally to CloudOrc. Choose where this Tally is.',
     'Choose one:', True, False);
   TallyModePage.Add('On this PC (Local PC) - install the CloudOrc Tally Agent here');
   TallyModePage.Add('On this CloudOrc server - link the Tally of this server');
-  if TallyChosenServerMode() then
+  if serverMode then
     TallyModePage.SelectedValueIndex := 1
   else
     TallyModePage.SelectedValueIndex := 0;
 
+  tokenHelp := 'The token starts with CLT1. It connects only this system and does not expire. ' +
+    'If this computer was disconnected, paste the same token again to reconnect.';
+  if TallyConnectionRefused then
+    tokenHelp := 'CloudOrc no longer accepts the earlier connection of this PC (it was removed or its token was revoked). ' +
+      'Paste a Tally token to connect it again.';
   TallyTokenPage := CreateInputQueryPage(TallyModePage.ID,
     'Tally token',
     'Paste the Tally token from the CloudOrc portal (Bridge Servers > Add machine).',
-    'The token starts with CLT1. It connects only this system and does not expire. ' +
-    'If this computer was disconnected, paste the same token again to reconnect.');
+    tokenHelp);
   TallyTokenPage.Add('Tally token:', False);
   TallyTokenPage.Values[0] := Trim(GetTokenParam());
+end;
+
+// A PC that is (or was) connected is never asked where Tally runs; an update is never asked for a token.
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := False;
+  if (TallyModePage <> nil) and (PageID = TallyModePage.ID) then
+    Result := TallyPcAlreadyConnected() and not TallyOnServer
+  else if (TallyTokenPage <> nil) and (PageID = TallyTokenPage.ID) then
+    Result := TallyUpdateOnly();
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -981,8 +1182,12 @@ begin
   if (TallyTokenPage <> nil) and (CurPageID = TallyTokenPage.ID) then
   begin
     token := Trim(TallyTokenPage.Values[0]);
-    if (token = '') and (TallyModePage.SelectedValueIndex = 0) and TallyPcAlreadyConnected() then
-      Exit; // update of a connected PC: no token needed
+    if (token = '') and (TallyModePage.SelectedValueIndex = 0) then
+    begin
+      Result := MsgBox('No Tally token was entered. Install the agent now and connect later from its status icon?',
+        mbConfirmation, MB_YESNO) = IDYES;
+      Exit;
+    end;
     if not IsTallyTokenText(token) then
     begin
       MsgBox('Paste the Tally token from the CloudOrc portal. It starts with CLT1.', mbError, MB_OK);
@@ -1067,6 +1272,11 @@ begin
     Result := 'The .NET 10 runtime (Microsoft Windows Desktop Runtime) could not be installed. Check the internet connection, or run Setup with --dotnet-runtime <path to windowsdesktop-runtime-10.x-win-x64.exe>. Nothing was changed.'
   else
     Log('.NET 10 runtime present.');
+#ifdef TallyEdition
+  // Last step before Setup checks for files in use; undone by RestoreStoppedTallyAgent if setup does not finish.
+  if Result = '' then
+    CloseRunningTallyAgent();
+#endif
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -1153,10 +1363,22 @@ begin
       begin
         Log('Activation code supplied - activating before starting services.');
         if not RunCodeEnrollment(controlAgentExe, activationCode) then
+#ifdef TallyEdition
+        begin
+          TallyConnectProblem := 'The activation code may be wrong, expired or already used.';
+          TallyConnectExitCode := 20;
+        end
+        else
+#else
           FailInstall('Activation failed - the code may be wrong, expired or already used. Create a new code in the CloudOrc portal; see C:\ProgramData\CloudOrc\ControlAgent\logs\ for details.', 20);
+#endif
         Log('Activation succeeded.');
       end;
 
+#ifdef TallyEdition
+      // From here the new version is started; there is nothing earlier to put back.
+      TallyStoppedControlAgent := False;
+#endif
       InstallOrUpdateService('{#ControlAgentServiceName}', 'CloudOrc Control Agent',
         'Generic local PowerShell execution engine for CloudOrc.', controlAgentExe);
       if not StartServiceAndVerify('{#ControlAgentServiceName}') then
@@ -1165,18 +1387,51 @@ begin
 
     if WizardIsComponentSelected('watchdogagent') then
     begin
+#ifdef TallyEdition
+      TallyStoppedWatchdog := False;
+#endif
       InstallOrUpdateService('{#WatchdogServiceName}', 'CloudOrc Watchdog Agent',
         'Monitors and recovers the CloudOrc Control Agent.', watchdogExe);
       if not StartServiceAndVerify('{#WatchdogServiceName}') then
         FailInstall('CloudOrc Watchdog Agent service did not reach the Running state. Check C:\ProgramData\CloudOrc\WatchdogAgent\logs\ for details.', 11);
     end;
+
+#ifdef TallyEdition
+    // Show the result right away: the status window says Connected, or asks for the token.
+    TallyClosedTray := False;
+    if WizardSilent() then
+      StartTrayIcon('')
+    else
+      StartTrayIcon('--show');
+    if (TallyConnectProblem <> '') and not WizardSilent() then
+    begin
+      if TallyPcAlreadyConnected() then
+        MsgBox('The CloudOrc Tally Agent is installed and running, but the new token was not used:' + #13#10#13#10 +
+          TallyConnectProblem + #13#10#13#10 + 'The earlier connection of this PC was not changed.', mbInformation, MB_OK)
+      else
+        MsgBox('The CloudOrc Tally Agent is installed and running, but this PC is not connected yet:' + #13#10#13#10 +
+          TallyConnectProblem + #13#10#13#10 + 'Paste the Tally token in the CloudOrc status window when you are ready. ' +
+          'You can open it any time from the Start menu (CloudOrc Tally Agent).', mbInformation, MB_OK);
+    end;
+#endif
   end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+#ifdef TallyEdition
+var
+  UninstallResult: Integer;
+#endif
 begin
   if CurUninstallStep = usUninstall then
   begin
+#ifdef TallyEdition
+    // An open status icon would keep its files locked.
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM CloudOrc.Agent.Tray.exe', '', SW_HIDE, ewWaitUntilTerminated, UninstallResult);
+    // Wait until both have really ended, otherwise their locked files are left behind.
+    StopServiceAndWait('{#WatchdogServiceName}');
+    StopServiceAndWait('{#ControlAgentServiceName}');
+#endif
     // Stop and remove both services before Inno removes the application files.
     // C:\ProgramData\CloudOrc\ (logs, command/result history, config) is deliberately
     // NEVER touched here - it was not installed by this installer and is preserved by

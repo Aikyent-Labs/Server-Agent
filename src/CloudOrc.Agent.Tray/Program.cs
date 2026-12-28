@@ -25,10 +25,17 @@ internal static class Program
                 (title, text, error) => MessageBox.Show(text, title, MessageBoxButtons.OK, error ? MessageBoxIcon.Warning : MessageBoxIcon.Information));
         }
 
+        // Start menu / installer: open the status window, also when the icon is already running.
+        var show = args.Contains(ShowSignal.Argument, StringComparer.OrdinalIgnoreCase);
         using var mutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out var createdNew);
         if (!createdNew)
         {
             // Already running in this user session.
+            if (show)
+            {
+                ShowSignal.Notify();
+            }
+
             return 0;
         }
 
@@ -36,7 +43,8 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        using var context = new TrayApplicationContext(StatusPipeClient.CreateDefault());
+        using var showSignal = ShowSignal.TryCreate();
+        using var context = new TrayApplicationContext(StatusPipeClient.CreateDefault(), showSignal, show);
         Application.Run(context);
 
         GC.KeepAlive(mutex);
