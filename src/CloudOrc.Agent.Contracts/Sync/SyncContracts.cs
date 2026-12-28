@@ -16,9 +16,18 @@ public static class SyncCommandTypes
     public const string Rescan = "sync.rescan";
     public const string Revoke = "sync.revoke";
 
+    /// <summary>Read-only: what a folder holds BEFORE it is synced (count, bytes, duplicates, quota need). AikyDoc §04A Bulk UX / SV-10.</summary>
+    public const string Estimate = "sync.estimate";
+
+    /// <summary>Read-only: per-root state + the files that could not be synced and why. AikyDoc SA-02 / SV-25.</summary>
+    public const string Status = "sync.status";
+
+    /// <summary>Retry only the named problem files (or all problem files of one root). AikyDoc ST-10 "retry failed items only".</summary>
+    public const string RetryFiles = "sync.retry_files";
+
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
-        PolicyApply, PolicyRemove, Pause, Resume, Rescan, Revoke
+        PolicyApply, PolicyRemove, Pause, Resume, Rescan, Revoke, Estimate, Status, RetryFiles
     };
 
     public static bool IsSync(string? commandType) => commandType is not null && All.Contains(commandType);
@@ -27,6 +36,32 @@ public static class SyncCommandTypes
 public static class SyncCapabilities
 {
     public const string SyncV1 = "sync.v1";
+
+    /// <summary>sync.estimate is available.</summary>
+    public const string EstimateV1 = "sync.estimate.v1";
+
+    /// <summary>sync.status + sync.retry_files are available and checkpoints carry problemCount/problems.</summary>
+    public const string FileStatusV1 = "sync.file_status.v1";
+}
+
+/// <summary>Why one file is not (yet) in the cloud. Shown per file on the "Transfer activity" screen.</summary>
+public static class SyncProblemReasons
+{
+    // found by the scan (re-evaluated on every pass)
+    public const string Locked = "LOCKED";                          // another program holds the file open exclusively
+    public const string ChangedDuringRead = "CHANGED_DURING_READ";  // file was being written while it was read
+    public const string Unreadable = "UNREADABLE";                  // permission / I/O error on the file
+    public const string FolderUnreadable = "FOLDER_UNREADABLE";     // a sub-folder could not be listed
+
+    // found while uploading
+    public const string TooLarge = "TOO_LARGE";                     // the cloud refused the size
+    public const string Rejected = "REJECTED";                      // blocked type, checksum mismatch, bad request
+    public const string ChangedDuringUpload = "CHANGED_DURING_UPLOAD";
+
+    public static readonly IReadOnlySet<string> ScanReasons = new HashSet<string>(StringComparer.Ordinal)
+    {
+        Locked, ChangedDuringRead, Unreadable, FolderUnreadable
+    };
 }
 
 /// <summary>Per-root sync state machine (§08): DISCONNECTED → ENROLLED → IDLE → SCANNING → UPLOADING → VERIFYING → CHECKPOINTED → IDLE.</summary>
@@ -40,6 +75,8 @@ public static class SyncStates
 
     // recoverable
     public const string PausedPolicy = "PAUSED_POLICY";
+    /// <summary>PC agent only: the laptop runs on battery and the policy/setting says wait for power.</summary>
+    public const string PausedBattery = "PAUSED_BATTERY";
     public const string WaitingNetwork = "WAITING_NETWORK";
     public const string RetryBackoff = "RETRY_BACKOFF";
     public const string FileLocked = "FILE_LOCKED";
@@ -121,6 +158,103 @@ public sealed class SyncConnectionParameters
 {
     public string? ConnectionId { get; init; }
 }
+
+/// <summary>sync.estimate: walk a folder (no file contents are read) and report what a sync would move.</summary>
+public sealed class SyncEstimateParameters
+{
+    /// <summary>Absolute local folder, validated with the same rules as a sync root.</summary>
+    public string? Path { get; init; }
+    public List<string> Excludes { get; init; } = [];
+
+    /// <summary>Shared servers: the customer's own folders (same meaning as in the sync policy).</summary>
+    public List<string> AllowedRoots { get; init; } = [];
+
+    /// <summary>Optional: an existing root of this folder; files already synced by it are counted separately.</summary>
+    public string? RootId { get; init; }
+
+    /// <summary>Optional: the cloud's per-file size limit; bigger files are counted as "too large".</summary>
+    public long? MaxFileBytes { get; init; }
+
+    /// <summary>Time budget for the walk (default 20 s, max 60 s). The result says when it was cut short.</summary>
+    public int? MaxSeconds { get; init; }
+}
+
+public sealed class SyncStatusParameters
+{
+    public string? ConnectionId { get; init; }
+    public string? RootId { get; init; }
+
+    /// <summary>Problem files per root to return (default 100, max 500).</summary>
+    public int? MaxProblems { get; init; }
+}
+
+public sealed class SyncRetryFilesParameters
+{
+    public string? RootId { get; init; }
+
+    /// <summary>Paths relative to the root ('/' separated), as sync.status reported them. Max 500.</summary>
+    public List<string> Paths { get; init; } = [];
+
+    /// <summary>true = every problem file of the root.</summary>
+    public bool All { get; init; }
+}
+
+// ---------------------------------------------------------------- typed command results (camelCase, WebSocket "data")
+
+public sealed record SyncEstimateFile(string Path, long Size);
+
+public sealed record SyncEstimateExtension(string Extension, int Files, long Bytes);
+
+public sealed record SyncEstimateDuplicateGroup(string Name, long Size, int Copies, IReadOnlyList<string> Paths);
+
+public sealed record SyncEstimateResult(
+    string Path,
+    int Files,
+    int Folders,
+    long Bytes,
+    int Skipped,
+    int UnreadableFolders,
+    int AlreadySyncedFiles,
+    long AlreadySyncedBytes,
+    int ToUploadFiles,
+    long ToUploadBytes,
+    int TooLargeFiles,
+    long TooLargeBytes,
+    int PossibleDuplicateFiles,
+    long PossibleDuplicateBytes,
+    IReadOnlyList<SyncEstimateDuplicateGroup> DuplicateExamples,
+    IReadOnlyList<SyncEstimateFile> Largest,
+    IReadOnlyList<SyncEstimateExtension> Extensions,
+    bool Truncated,
+    long DurationMs);
+
+public sealed record SyncProblemInfo(
+    string Path,
+    string Reason,
+    string? Detail,
+    long? Size,
+    int Attempts,
+    DateTimeOffset FirstSeenAt,
+    DateTimeOffset LastSeenAt,
+    bool RetryRequested);
+
+public sealed record SyncRootStatus(
+    string RootId,
+    string ConnectionId,
+    string Path,
+    string State,
+    string? FailureCode,
+    int Generation,
+    DateTimeOffset? LastFullScanAt,
+    DateTimeOffset? NextAttemptAt,
+    int SyncedFiles,
+    long SyncedBytes,
+    int ProblemCount,
+    IReadOnlyList<SyncProblemInfo> Problems);
+
+public sealed record SyncStatusResult(IReadOnlyList<SyncRootStatus> Roots);
+
+public sealed record SyncRetryFilesResult(string RootId, int Requested, int Matched);
 
 // ---------------------------------------------------------------- HTTPS control plane (snake_case)
 

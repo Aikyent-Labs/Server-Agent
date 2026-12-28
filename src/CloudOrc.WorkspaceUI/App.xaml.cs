@@ -86,7 +86,9 @@ public partial class App : Application
 
         // The panel is for the customer's Windows users only. Server administrators (local Administrators
         // group: Administrator, domain/support admins) never get it; --force still opens it for support/testing.
-        if (!force && SessionActions.IsServerAdministrator())
+        // Exception: a customer seat (CC_ seat group) that was put in Administrators because its software needs it
+        // (Busy) still gets the panel.
+        if (!force && SessionActions.IsServerAdministrator() && !SessionActions.IsCustomerSeatUser())
         {
             Log.Write($"WorkspaceUI not shown: '{Environment.UserName}' is a server administrator (panel is for customer users only).");
             new SessionStateFile(SessionActions.CurrentSessionId, Environment.UserName).Write(WorkspaceSessionState.StateDisabled);

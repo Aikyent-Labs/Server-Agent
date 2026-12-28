@@ -29,6 +29,12 @@ public sealed class SyncOptions
     /// <summary>While one of these processes runs (e.g. Tally) the read/upload budgets are quartered.</summary>
     public List<string> ProtectedProcessNames { get; set; } = ["tally"];
 
+    /// <summary>
+    /// Desktop/laptop agent (aikyspace-sync): do not start scans or uploads while the machine runs on
+    /// battery (AikyDoc "battery-aware"). Off on servers, which have no battery.
+    /// </summary>
+    public bool PauseOnBattery { get; set; }
+
     public int RetryBaseSeconds { get; set; } = 60;
     public int RetryMaxMinutes { get; set; } = 60;
 

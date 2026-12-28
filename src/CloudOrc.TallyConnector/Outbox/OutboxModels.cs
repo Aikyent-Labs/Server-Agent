@@ -25,6 +25,13 @@ public sealed record EventPayload
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DocumentRef { get; init; }
+
+    /// <summary>Invoice lines so CloudOrc can make the invoice PDF when no exported PDF is attached.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<Tally.VoucherItem>? Items { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<Tally.VoucherCharge>? Charges { get; init; }
 }
 
 public sealed record DetectedEvent(

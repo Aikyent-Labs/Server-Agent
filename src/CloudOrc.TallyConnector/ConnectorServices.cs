@@ -42,6 +42,8 @@ public static class ConnectorServices
         services.AddSingleton<PartyLedgerCache>();
         services.AddSingleton<DetectionService>();
         services.AddSingleton<PartySyncService>();
+        services.AddSingleton<DocRecordsService>();
+        services.AddSingleton<ITallyInvoicePrinter, TallyInvoicePrinter>();
         services.AddSingleton<PdfAttachmentService>();
         services.AddSingleton<ActivationService>();
         services.AddSingleton<OutboxDispatcher>();

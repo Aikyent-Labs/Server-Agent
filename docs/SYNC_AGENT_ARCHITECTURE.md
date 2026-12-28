@@ -61,6 +61,33 @@ Decisions are made on the HTTP status (413 quota / file too large, 410 revoked, 
   `file_id` in the manifest so AikySpace can recognise renames. Null on non-NTFS / failure.
 - Checkpoint stats add `pendingUploads`, `lagSeconds`, `uploadBudgetBps`.
 
+## AikyDoc Phase 1: estimate, per-file status, retry (2026-12-21)
+
+Guide: AikyDoc Product Architecture & Technical Guide v1.3, §04A (Bulk UX), SA-01/SA-02, SV-10, SV-25, ST-10.
+Capabilities `sync.estimate.v1` and `sync.file_status.v1` are advertised when sync is on; CloudOrc should
+only send the new commands to agents that advertise them.
+
+| Command | Parameters (camelCase) | Result `data` |
+| --- | --- | --- |
+| `sync.estimate` | `path`, `excludes[]`, `allowedRoots[]`, `rootId?`, `maxFileBytes?`, `maxSeconds?` (default 20, max 60) | `SyncEstimateResult`: files, folders, bytes, skipped, unreadableFolders, alreadySynced*, toUpload*, tooLarge*, possibleDuplicate* + `duplicateExamples[]`, `largest[]` (10), `extensions[]` (10), `truncated`, `durationMs` |
+| `sync.status` | `connectionId?`, `rootId?`, `maxProblems?` (default 100, max 500) | `SyncStatusResult.roots[]`: state, failureCode, generation, lastFullScanAt, nextAttemptAt, syncedFiles/Bytes, `problemCount`, `problems[]` (path, reason, detail, size, attempts, firstSeenAt, lastSeenAt, retryRequested) |
+| `sync.retry_files` | `rootId`, `paths[]` (≤ 500, relative, `/`) or `all: true` | `SyncRetryFilesResult`: requested, matched |
+
+- **Estimate** (`Sync/SyncEstimator.cs`) reads only directory metadata (never file contents) with the
+  scanner's exact rules (excludes, built-in skips, no links, no system/temp files) and the sync root path
+  policy. "Possible duplicates" = same name + same size in different folders; exact duplicates are
+  de-duplicated by AikySpace at upload. With `rootId` of the same folder, files the agent already synced
+  (same size + mtime) count as `alreadySynced`.
+- **Problems** live in `sync.db` table `sync_problems` (additive table, `user_version` stays 1 so an older
+  agent after a rollback keeps its policy). Reasons: scan-type `LOCKED`, `CHANGED_DURING_READ`,
+  `UNREADABLE`, `FOLDER_UNREADABLE` (re-evaluated every pass); upload-type `TOO_LARGE`, `REJECTED`,
+  `CHANGED_DURING_UPLOAD` (kept until the file uploads, the cloud stops asking for it, or it disappears).
+- **Retry** flags the rows, invalidates those files' fingerprints (re-hash), and runs the root now (backoff
+  skipped). Synced files are not re-sent.
+- **Checkpoint stats** now also carry `problemCount` and `problems` (first 25: path, reason, attempts).
+  AikySpace and CloudOrc store stats as JSON, so older backends just keep the extra keys.
+- Estimate/status results are not kept in the durable command inbox (summary line only).
+
 ## Backend contract (CloudOrc)
 
 `POST api/v1/sync/manifests`, `POST api/v1/sync/uploads`, `GET api/v1/sync/uploads/{id}?root_id=`,
@@ -71,4 +98,17 @@ backup v2 (`requireAgent`). The VPS also needs outbound HTTPS to the storage hos
 
 `tests/CloudOrc.ControlAgent.Tests/Sync/SyncTests.cs` (path policy, globs, store, scanner incl. locked
 file, status mapping, bandwidth windows, stable file id). PASS on 2026-11-18 (44 sync tests; whole solution 647/647, Debug + Release build OK).
+`tests/CloudOrc.ControlAgent.Tests/Sync/SyncFileStatusTests.cs` (AikyDoc Phase 1: estimator, estimate
+handler path rules + wire format, problem store, retry, scanner problem list, rel-path validation).
 A corrupt or locked sync.db is moved aside / kept in memory - sync can never stop the agent from starting.
+
+## PC agent and battery (2026-12-21)
+
+The same sync engine also ships as a separate small PC agent, `aikyspace-sync.exe`, in the Backup-Agent repo
+(`src/CloudOrc.AikySpace.Sync`, see its `docs/AIKYSPACE_SYNC_PC_AGENT.md`). There it is the only feature
+(agentKind `aikyspace-sync`). `Sync/*`, `Commands/SyncCommandHandlers.cs` and `SyncContracts.cs` are copies:
+change both repos together.
+
+`SyncOptions.PauseOnBattery` (default **off**, so servers are unchanged; on in the PC agent): while the machine
+runs on battery no root starts a scan or upload and the live state is `PAUSED_BATTERY`. The roots stay due
+and run when the charger is back. Detection: `SyncPower.OnBattery()` (Windows GetSystemPowerStatus).

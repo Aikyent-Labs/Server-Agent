@@ -19,7 +19,11 @@ public sealed class DetectionService(
     TimeProvider time,
     ILogger<DetectionService> logger)
 {
-    public async Task<int> ProcessCompanyAsync(string connectorId, TallyCompany company, IReadOnlySet<string> enabledEventTypes, CancellationToken cancellationToken)
+    public Task<int> ProcessCompanyAsync(string connectorId, TallyCompany company, IReadOnlySet<string> enabledEventTypes, CancellationToken cancellationToken) =>
+        ProcessCompanyAsync(connectorId, company, enabledEventTypes, null, cancellationToken);
+
+    /// <param name="printEventTypes">Event types whose new events wait for Tally's own invoice print (see PdfAttachmentService).</param>
+    public async Task<int> ProcessCompanyAsync(string connectorId, TallyCompany company, IReadOnlySet<string> enabledEventTypes, IReadOnlySet<string>? printEventTypes, CancellationToken cancellationToken)
     {
         var o = options.Value;
         var now = time.GetUtcNow();
@@ -85,8 +89,10 @@ public sealed class DetectionService(
             connectorId, company.Guid, vouchers, watermarks, enabledEventTypes,
             name => partyCache.MobileRaw(company.Guid, name), o.DefaultCountryCode, now);
 
-        var awaitPdf = !string.IsNullOrWhiteSpace(o.PdfExportFolder);
-        var enqueued = store.CommitDetection(company.Guid, result.Events, result.Watermarks, awaitPdf, now);
+        // A PDF is awaited when the customer exports PDFs into a folder, or when Tally's own print goes with this event.
+        var folder = !string.IsNullOrWhiteSpace(o.PdfExportFolder);
+        var enqueued = store.CommitDetection(company.Guid, result.Events, result.Watermarks,
+            e => folder || (printEventTypes?.Contains(e.EventType) ?? false), now);
         foreach (var e in enqueued)
         {
             logger.LogInformation("Detected {EventType} {VoucherNumber} for {Party} (mobile {Mobile}).",

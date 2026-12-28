@@ -65,6 +65,8 @@ public static class VoucherDetector
                     Amount = v.Amount,
                     Currency = "INR",
                     DueDate = v.DueDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    Items = v.Items.Count > 0 ? v.Items : null,
+                    Charges = v.Charges.Count > 0 ? v.Charges : null,
                 }));
         }
 

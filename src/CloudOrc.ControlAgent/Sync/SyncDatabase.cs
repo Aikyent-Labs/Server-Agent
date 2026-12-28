@@ -85,7 +85,7 @@ public sealed class SyncDatabase : IDisposable
         {
             // An older agent after a rollback: sync state is a cache that can be rebuilt by a rescan.
             logger.LogWarning("sync.db schema {Version} is newer than this build supports; recreating the sync cache.", version);
-            Exec(connection, "DROP TABLE IF EXISTS sync_files; DROP TABLE IF EXISTS sync_roots; DROP TABLE IF EXISTS sync_policy; PRAGMA user_version = 0;");
+            Exec(connection, "DROP TABLE IF EXISTS sync_problems; DROP TABLE IF EXISTS sync_files; DROP TABLE IF EXISTS sync_roots; DROP TABLE IF EXISTS sync_policy; PRAGMA user_version = 0;");
             version = 0;
         }
 
@@ -94,6 +94,10 @@ public sealed class SyncDatabase : IDisposable
             Exec(connection, SchemaV1);
             Exec(connection, "PRAGMA user_version = 1;");
         }
+
+        // Additive tables WITHOUT a user_version bump: an older agent after a rollback sees schema 1,
+        // keeps its policy/roots/files and simply ignores these tables.
+        Exec(connection, AdditiveTables);
     }
 
     private static void Exec(SqliteConnection connection, string sql)
@@ -202,6 +206,26 @@ public sealed class SyncDatabase : IDisposable
             attempts       INTEGER NOT NULL DEFAULT 0,
             last_error     TEXT,
             cloud_version  TEXT,
+            PRIMARY KEY(root_id, rel_key));
+        """;
+
+    /// <summary>
+    /// sync_problems: one row per file that is not (yet) in the cloud and why (AikyDoc SA-02 per-file
+    /// status). Scan reasons are re-evaluated on every pass; upload reasons stay until the file uploads
+    /// or disappears. retry_requested = the user asked for this file to be tried again.
+    /// </summary>
+    private const string AdditiveTables = """
+        CREATE TABLE IF NOT EXISTS sync_problems(
+            root_id         TEXT NOT NULL,
+            rel_key         TEXT NOT NULL,
+            rel_path        TEXT NOT NULL,
+            reason          TEXT NOT NULL,
+            detail          TEXT,
+            size            INTEGER,
+            attempts        INTEGER NOT NULL DEFAULT 1,
+            first_seen_at   TEXT NOT NULL,
+            last_seen_at    TEXT NOT NULL,
+            retry_requested INTEGER NOT NULL DEFAULT 0,
             PRIMARY KEY(root_id, rel_key));
         """;
 }

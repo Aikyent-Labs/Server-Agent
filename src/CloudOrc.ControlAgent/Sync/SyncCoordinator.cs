@@ -124,6 +124,13 @@ public sealed class SyncCoordinator : BackgroundService
                 continue;
             }
 
+            if (_options.PauseOnBattery && SyncPower.OnBattery())
+            {
+                // Nothing is lost: the root stays due and runs as soon as the charger is back.
+                _live[root.RootId] = SyncStates.PausedBattery;
+                continue;
+            }
+
             if (root.State == SyncStates.Revoked || (root.State == SyncStates.InvalidRoot && !root.RescanRequested))
             {
                 _live[root.RootId] = root.State;
@@ -177,6 +184,9 @@ public sealed class SyncCoordinator : BackgroundService
             return;
         }
 
+        var presentKeys = scan.Files.Select(f => SyncStore.KeyOf(f.RelPath)).ToHashSet(StringComparer.Ordinal);
+        _store.ReconcileScanProblems(root.RootId, scan.Problems, presentKeys, _time.GetUtcNow());
+
         foreach (var f in scan.Files.Where(f => f.Rehashed))
         {
             var key = SyncStore.KeyOf(f.RelPath);
@@ -211,6 +221,8 @@ public sealed class SyncCoordinator : BackgroundService
             uploads.AddRange(response.Value.Upload);
         }
 
+        _store.ClearUploadProblemsExcept(root.RootId, uploads.Select(u => SyncStore.KeyOf(u.Path)).ToHashSet(StringComparer.Ordinal));
+
         var byKey = scan.Files.ToDictionary(f => SyncStore.KeyOf(f.RelPath), StringComparer.Ordinal);
         int uploaded = 0, rejected = 0;
         if (uploads.Count > 0)
@@ -224,10 +236,11 @@ public sealed class SyncCoordinator : BackgroundService
                     continue;
                 }
 
-                var result = await UploadOneAsync(root, path, file, generation, policy, ct).ConfigureAwait(false);
+                var (result, reason, why) = await UploadOneAsync(root, path, file, generation, policy, ct).ConfigureAwait(false);
                 if (result == SyncFailureKind.None)
                 {
                     uploaded++;
+                    _store.ClearProblem(root.RootId, file.RelPath);
                     continue;
                 }
 
@@ -235,6 +248,7 @@ public sealed class SyncCoordinator : BackgroundService
                 {
                     rejected++;
                     _store.UpsertFile(root.RootId, file.RelPath, file.Size, file.MtimeTicks, file.Sha256, SyncFileStates.Failed, "rejected");
+                    _store.RecordProblem(root.RootId, file.RelPath, reason ?? SyncProblemReasons.Rejected, why, file.Size, _time.GetUtcNow());
                     continue;
                 }
 
@@ -260,6 +274,7 @@ public sealed class SyncCoordinator : BackgroundService
             ["lagSeconds"] = root.LastFullScanAt is { } last ? (long)(_time.GetUtcNow() - last).TotalSeconds : (long?)null,
             ["uploadBudgetBps"] = UploadBudget(policy)
         };
+        AddProblemStats(root.RootId, stats);
 
         if (complete)
         {
@@ -280,13 +295,14 @@ public sealed class SyncCoordinator : BackgroundService
         _logger.LogInformation("Sync root {RootId}: {Files} files, {Uploaded} uploaded, {Locked} locked, complete={Complete}.", root.RootId, scan.Files.Count, uploaded, scan.Locked, complete);
     }
 
-    private async Task<SyncFailureKind> UploadOneAsync(SyncRootRecord root, string rootPath, ScannedFile file, int generation, SyncPolicyDocument policy, CancellationToken ct)
+    /// <summary>Uploads one file. Reason/Detail explain a FileRejected result (per-file status, AikyDoc SA-02).</summary>
+    private async Task<(SyncFailureKind Kind, string? Reason, string? Detail)> UploadOneAsync(SyncRootRecord root, string rootPath, ScannedFile file, int generation, SyncPolicyDocument policy, CancellationToken ct)
     {
         var fullPath = Path.Combine(rootPath, file.RelPath.Replace('/', Path.DirectorySeparatorChar));
         if (!IsUnchanged(fullPath, file))
         {
             MarkDirty(root.RootId);
-            return SyncFailureKind.FileRejected; // changed since the scan: picked up by the next pass
+            return (SyncFailureKind.FileRejected, SyncProblemReasons.ChangedDuringUpload, "changed after the scan; picked up by the next pass");
         }
 
         var start = await _transport.StartUploadAsync(new SyncUploadRequest
@@ -299,13 +315,13 @@ public sealed class SyncCoordinator : BackgroundService
         }, ct).ConfigureAwait(false);
         if (start.Value is null)
         {
-            return start.Failure;
+            return (start.Failure, RejectReason(start.Detail), start.Detail);
         }
 
         if (start.Value.Skipped)
         {
             _store.UpsertFile(root.RootId, file.RelPath, file.Size, file.MtimeTicks, file.Sha256, SyncFileStates.Synced);
-            return SyncFailureKind.None;
+            return (SyncFailureKind.None, null, null);
         }
 
         var sessionId = start.Value.SessionId!;
@@ -337,7 +353,7 @@ public sealed class SyncCoordinator : BackgroundService
 
                 if (outcome != SyncFailureKind.None)
                 {
-                    return outcome;
+                    return (outcome, SyncProblemReasons.Rejected, "storage refused a part, or the file became locked while uploading");
                 }
             }
 
@@ -349,20 +365,20 @@ public sealed class SyncCoordinator : BackgroundService
             var fresh = await _transport.RefreshUploadAsync(sessionId, root.RootId, ct).ConfigureAwait(false);
             if (fresh.Value is null)
             {
-                return fresh.Failure;
+                return (fresh.Failure, RejectReason(fresh.Detail), fresh.Detail);
             }
 
             parts = fresh.Value.Parts; // grants for the parts still missing
             if (refresh == 3 && parts.Count > 0)
             {
-                return SyncFailureKind.Transient;
+                return (SyncFailureKind.Transient, null, null);
             }
         }
 
         if (!IsUnchanged(fullPath, file))
         {
             MarkDirty(root.RootId);
-            return SyncFailureKind.FileRejected; // never commit content that changed under the upload
+            return (SyncFailureKind.FileRejected, SyncProblemReasons.ChangedDuringUpload, "changed while uploading; never committed half-written"); // never commit content that changed under the upload
         }
 
         var done = await _transport.CompleteAsync(sessionId, new SyncCompleteRequest
@@ -374,13 +390,33 @@ public sealed class SyncCoordinator : BackgroundService
         }, ct).ConfigureAwait(false);
         if (done.Value is null)
         {
-            return done.Failure;
+            return (done.Failure, RejectReason(done.Detail), done.Detail);
         }
 
         // checkpoint only after the cloud confirmed the commit (§08)
         _store.UpsertFile(root.RootId, file.RelPath, file.Size, file.MtimeTicks, file.Sha256, SyncFileStates.Synced, null, done.Value.VersionId);
-        return SyncFailureKind.None;
+        return (SyncFailureKind.None, null, null);
     }
+
+    /// <summary>TOO_LARGE when the cloud said so, otherwise a generic rejection.</summary>
+    internal static string RejectReason(string? detail) =>
+        detail is not null && detail.Contains("TOO_LARGE", StringComparison.OrdinalIgnoreCase) ? SyncProblemReasons.TooLarge : SyncProblemReasons.Rejected;
+
+    /// <summary>Checkpoint telemetry: how many files are not synced, and the first few with their reason.</summary>
+    private void AddProblemStats(string rootId, Dictionary<string, object?> stats)
+    {
+        var (total, items) = _store.Problems(rootId, MaxProblemsInCheckpoint);
+        stats["problemCount"] = total;
+        stats["problems"] = items.Select(p => new Dictionary<string, object?>
+        {
+            ["path"] = p.Path.Length > 200 ? "…" + p.Path[^199..] : p.Path,
+            ["reason"] = p.Reason,
+            ["attempts"] = p.Attempts
+        }).ToList();
+    }
+
+    /// <summary>Kept small: checkpoints are stored per root by the backend; the full list comes from sync.status.</summary>
+    public const int MaxProblemsInCheckpoint = 25;
 
     private static bool IsUnchanged(string fullPath, ScannedFile file)
     {

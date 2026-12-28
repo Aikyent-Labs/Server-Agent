@@ -96,3 +96,48 @@ public static class SyncBandwidth
         return TimeSpan.TryParseExact(value, @"hh\:mm", CultureInfo.InvariantCulture, out var t) ? (int)t.TotalMinutes : fallback;
     }
 }
+
+/// <summary>Battery state for the desktop agent (Windows GetSystemPowerStatus; other OS = "on power").</summary>
+public static partial class SyncPower
+{
+    /// <summary>Test seam: overrides the real power state when set.</summary>
+    internal static Func<bool>? Override { get; set; }
+
+    public static bool OnBattery()
+    {
+        if (Override is { } o)
+        {
+            return o();
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        try
+        {
+            // ACLineStatus: 0 = offline (battery), 1 = online, 255 = unknown. BatteryFlag 128 = no battery.
+            return GetSystemPowerStatus(out var st) && st.ACLineStatus == 0 && st.BatteryFlag != 128;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct SystemPowerStatus
+    {
+        public byte ACLineStatus;
+        public byte BatteryFlag;
+        public byte BatteryLifePercent;
+        public byte SystemStatusFlag;
+        public int BatteryLifeTime;
+        public int BatteryFullLifeTime;
+    }
+
+    [System.Runtime.InteropServices.LibraryImport("kernel32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static partial bool GetSystemPowerStatus(out SystemPowerStatus status);
+}

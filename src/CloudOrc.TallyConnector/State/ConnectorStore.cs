@@ -85,6 +85,15 @@ public sealed class ConnectorStore(ConnectorStateDatabase db, IOptions<TallyConn
         IReadOnlyList<DetectedEvent> events,
         IReadOnlyDictionary<string, long> watermarks,
         bool awaitPdf,
+        DateTimeOffset now) =>
+        CommitDetection(companyGuid, events, watermarks, _ => awaitPdf, now);
+
+    /// <summary>As above; <paramref name="awaitPdf"/> decides per event whether it first waits for its PDF.</summary>
+    public IReadOnlyList<DetectedEvent> CommitDetection(
+        string companyGuid,
+        IReadOnlyList<DetectedEvent> events,
+        IReadOnlyDictionary<string, long> watermarks,
+        Func<DetectedEvent, bool> awaitPdf,
         DateTimeOffset now)
     {
         var enqueued = db.InTransaction((c, t) =>
@@ -100,7 +109,7 @@ public sealed class ConnectorStore(ConnectorStateDatabase db, IOptions<TallyConn
                     continue;
                 }
 
-                var state = awaitPdf && !string.IsNullOrEmpty(e.Payload.VoucherNumber) ? OutboxStates.AwaitingPdf : OutboxStates.Ready;
+                var state = awaitPdf(e) && !string.IsNullOrEmpty(e.Payload.VoucherNumber) ? OutboxStates.AwaitingPdf : OutboxStates.Ready;
                 using var insert = Command(c, """
                     INSERT INTO outbox(idempotency_key, event_type, company_guid, voucher_guid, alter_id, occurred_at, voucher_number,
                                        payload_json, state, next_attempt_at, created_at)

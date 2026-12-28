@@ -51,6 +51,9 @@ public sealed class TallyHostManagerTests : IDisposable
 
         public Task<ApiResult<DocumentResponse>> UploadDocumentAsync(string filePath, CancellationToken cancellationToken) =>
             Task.FromResult(new ApiResult<DocumentResponse>(200, null, null, null));
+
+        public Task<ApiResult<DocumentResponse>> UploadPrintAsync(string html, string fileName, CancellationToken cancellationToken) =>
+            Task.FromResult(new ApiResult<DocumentResponse>(200, null, null, null));
     }
 
     private sealed class FakeLegacy : ILegacyTallyServices
